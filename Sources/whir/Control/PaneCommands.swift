@@ -301,7 +301,14 @@ extension CommandRunner {
         guard let terminal = panel.terminal else {
             throw CommandError("\(id) is a browser; use `whir browser snapshot \(id)` or `whir browser text \(id)`")
         }
-        let text = terminal.text(lines: all ? nil : lines ?? terminal.ghostty?.rows ?? 24)
+        let rows = terminal.ghostty?.rows ?? 24
+        var text = terminal.text(lines: all ? nil : lines.map { $0 + rows } ?? rows)
+        if let lines, !all {
+            // The last ones with something on them: below the prompt, most of
+            // the screen can be empty.
+            while text.last?.isWhitespace == true { text.removeLast() }
+            text = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(lines).joined(separator: "\n")
+        }
         // A full-screen program draws over itself, so there is nothing further
         // back. Without being told, an agent takes the screen for all of it.
         let wantsMore = all || (lines ?? 0) > terminal.ghostty?.rows ?? 24
