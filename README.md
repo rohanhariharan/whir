@@ -1,10 +1,33 @@
 # Whir
 
-A Mac terminal your agents can drive. They open panes, run commands, use a
-browser, and tell you when they need you.
+A Mac terminal for working with coding agents. Run several side by side, see
+which one needs you, and review what they changed without leaving the window.
 
-Native AppKit, drawn with Metal, on libghostty. Download it from
-[ptype.app](https://ptype.app/#download), or build it.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/whir-dark.webp">
+  <img src="docs/whir-light.webp" alt="Whir with passing tests in a terminal and, beside it, the project's files as a tree with one file's changes open.">
+</picture>
+
+- **See who needs you.** The sidebar shows which agents are working, finished or
+  waiting for an answer, with a sound if you like.
+- **Review their work.** Changes, files, history, branches and pull requests are
+  a click away, and keep up as files change.
+- **Let them help themselves.** Agents can open panes, run commands, read what
+  happened and use a built-in browser, all with the `whir` command.
+- **Read what they write.** Plans and notes open as formatted documents that
+  follow the file.
+
+It is native: Swift and Metal, on libghostty, in an app of about 12 MB. It is
+free and open source, under the [MIT licence](LICENSE).
+
+## Get it
+
+Build it from source, below, for everything shown here. The download at
+[ptype.app](https://ptype.app/#download) is 0.1, which is older and has no
+project view, documents or panel controls yet.
+
+Whir isn't signed by Apple yet, so macOS blocks the download the first time. Open
+it once, then choose Open Anyway in System Settings → Privacy & Security.
 
 ## Build
 
