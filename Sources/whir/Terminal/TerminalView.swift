@@ -33,6 +33,8 @@ final class TerminalView: NSView, PaneContent {
     var pending: [() -> Void] = []
     var isReady = false
     var lastOutput = Date()
+    /// How the last command ended, if the shell says. Nil once another is sent.
+    var exitCode: Int32?
 
     private var started = false
     private(set) var cellW: CGFloat = 8
@@ -113,6 +115,7 @@ final class TerminalView: NSView, PaneContent {
 
         ghostty?.onAgentReport = { [weak self] report in self?.updateRecords { $0.apply(report) } }
         ghostty?.onPrompt = { [weak self] in self?.updateRecords { $0.programEnded() } }
+        ghostty?.onCommandEnd = { [weak self] code in self?.exitCode = code }
 
         session.onOutput = { [weak self] chunk in
             guard let self else { return }

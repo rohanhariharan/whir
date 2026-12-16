@@ -322,7 +322,11 @@ final class AddressField: NSTextField {
 // MARK: - Loading
 
 extension BrowserView: WKNavigationDelegate, WKDownloadDelegate {
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { show(failure: nil) }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        show(failure: nil)
+        // An error from the page before would look like one from this page.
+        console = []
+    }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let error = error as NSError

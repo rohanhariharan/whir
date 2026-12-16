@@ -52,6 +52,14 @@ globalThis.whir ??= (() => {
     return !parent || element.ownerDocument.defaultView.getComputedStyle(parent).cursor !== "pointer"
   }
 
+  // A label around a menu holds the menu's choices too, which aren't its name.
+  function wordsOf(label) {
+    if (!label.querySelector("select, textarea")) return label.innerText
+    const copy = label.cloneNode(true)
+    copy.querySelectorAll("select, textarea").forEach(field => field.remove())
+    return copy.textContent
+  }
+
   function nameOf(element, role) {
     const labelled = element.getAttribute("aria-labelledby")
     if (labelled) {
@@ -61,7 +69,7 @@ globalThis.whir ??= (() => {
     const label = tidy(element.getAttribute("aria-label"))
     if (label) return label
     if (element.labels?.length) {
-      const text = tidy([...element.labels].map(l => l.innerText).join(" "))
+      const text = tidy([...element.labels].map(wordsOf).join(" "))
       if (text) return text
     }
     if (element.tagName === "INPUT" && ["button", "submit", "reset"].includes(element.type)) return element.value || element.type

@@ -145,14 +145,15 @@ extension CommandRunner {
     }
 
     private func open(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
-        let target = try arguments.option("--pane").map(place) ?? here(call)
+        var target = try arguments.option("--pane").map(place) ?? here(call)
         let focus = arguments.flag("--focus")
         let wantsSnapshot = arguments.flag("--snapshot")
-        let axis: SplitNodeView.Axis = arguments.flag("--down") ? .vertical : .horizontal
+        let side: SplitNodeView.Axis? = arguments.flag("--down") ? .vertical : arguments.flag("--right") ? .horizontal : nil
         let address = try arguments.next().map { try url($0, call) }
         try arguments.finish()
 
         let browser = BrowserView(url: nil, directory: target.panel.content.workingDirectory)
+        let axis = side ?? findRoom(&target)
         guard let fresh = target.session.split(target.panel, axis: axis, content: browser, focus: false) else {
             throw CommandError("could not open a browser beside \(target.panel.id)")
         }

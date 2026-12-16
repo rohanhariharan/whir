@@ -48,6 +48,7 @@ extension TerminalView {
     }
 
     func press(_ key: KeyName) {
+        exitCode = nil
         let bytes = ghostty?.encode(
             key: key.key, action: GHOSTTY_KEY_ACTION_PRESS, mods: key.mods,
             text: key.text, unshifted: key.unshifted, optionIsMeta: true

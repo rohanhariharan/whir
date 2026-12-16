@@ -18,8 +18,8 @@ asked to use them.
 
 ```sh
 whir list                                # every pane: program, folder, state
-whir split right -- npm test             # run something beside you; prints its name, e.g. p2
-whir split down --cwd ../api             # a shell in another folder
+whir split -- npm test                   # run something beside you; prints its name, e.g. p2
+whir split --cwd ../api                  # a shell in another folder
 whir new --new-workspace review -- claude  # in the background, out of the way
 whir read p2                             # what is on its screen
 whir read p2 --lines 200                 # further back; --all for everything
@@ -30,9 +30,13 @@ whir wait p2                             # until it is done or needs an answer
 whir close p2
 ```
 
-`whir wait` prints how it ended: `idle`, `finished`, `failed`, or
-`waiting: <question>` when an agent wants an answer. Exit code 3 means the time
-ran out (`--timeout`, 600 seconds by default).
+New panes go where there is room. Say `split right` or `split down` only if the
+person cares which.
+
+`whir wait` prints how it ended: `finished: exit code 0`, `failed: exit code 1`,
+`idle` if nothing has run or the shell doesn't say, or `waiting: <question>` when
+an agent wants an answer. It exits 0 in all of these, so read what it prints.
+Exit code 3 means the time ran out (`--timeout`, 600 seconds by default).
 
 It knows when a command returns to the shell, and when an agent that reports its
 state stops working. For a server or a program that says nothing, wait for
@@ -46,13 +50,29 @@ whir wait p2 --exit                      # until the pane is closed
 
 ## Handing work to another agent
 
+For one job with one answer, use the agent's own run-once mode. It prints plain
+text and exits, so you can wait for it and read all of it:
+
 ```sh
-pane=$(whir split right -- claude)
-whir wait $pane --quiet 3                # let it start
-whir send $pane "Review the diff on this branch" --enter
-whir wait $pane                          # or --quiet 20 if it doesn't report its state
-whir read $pane --lines 200
+pane=$(whir split -- opencode run "Review the diff on this branch")
+whir wait $pane                          # claude -p and codex exec work the same way
+whir read $pane --all
 ```
+
+Open the agent itself only if you or the person will go back and forth with it:
+
+```sh
+pane=$(whir split -- claude)
+whir wait $pane --quiet 3                # let it start
+whir send $pane "Review the diff on this branch. Write your answer to /tmp/review.md" --enter
+whir wait $pane                          # or --quiet 20 if it doesn't report its state
+cat /tmp/review.md
+```
+
+Have it write a long answer to a file, as above. Agents fill the screen and keep
+no history, so `whir read` gets only the part you could see. Some, OpenCode among
+them, also report `working` while another of their sessions is busy, perhaps
+yours. Use `--quiet` for those.
 
 If it ends `waiting`, read the question. Answer only what you were trusted to
 decide, and pass anything else on to the person.
@@ -78,7 +98,7 @@ With one browser open in your session you can leave its name out.
 
 ```sh
 whir browser wait p3 --text "Saved"      # or --element, --gone, --url
-whir browser console p3                  # messages and errors from the page
+whir browser console p3                  # messages and errors since this page loaded
 whir browser eval p3 "document.title"
 whir browser text p3                     # everything readable, without refs
 whir browser goto p3 /settings.html      # also back, forward, reload, scroll

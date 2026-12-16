@@ -97,6 +97,8 @@ struct ControlResponse: Codable {
     /// For programs: printed instead with `--json`.
     var json: String?
     var error: String?
+    /// Printed apart from the answer, on stderr.
+    var note: String?
 }
 
 /// One connected client, waiting for its answer.

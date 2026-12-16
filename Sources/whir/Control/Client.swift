@@ -47,6 +47,7 @@ enum Client {
         }
         let text = json ? response.json ?? "{}" : response.text
         if !text.isEmpty { print(text) }
+        if let note = response.note { FileHandle.standardError.write(Data("whir: \(note)\n".utf8)) }
         return response.status
     }
 
@@ -81,7 +82,7 @@ enum Client {
     commands that can do without a pane use it.
 
       list                                  every workspace, session and pane
-      split [right|down] [-- command]       open a pane beside this one; prints its name
+      split [right|down] [-- command]       open a pane where there is room; prints its name
             --pane p1  --cwd folder  --focus
       new [-- command]                      open a session in the background
             --workspace name  --new-workspace name  --cwd folder  --focus
@@ -112,7 +113,7 @@ enum Client {
     The pane can be left out when one browser is open in this session. An element is
     a ref from `snapshot`, such as e4, or a CSS selector.
 
-      open [address] [--down] [--pane p1] [--focus]    prints the new pane's name
+      open [address] [--right|--down] [--pane p1] [--focus]    prints the new pane's name
       goto <address>     back     forward     reload
       snapshot [--interactive]          the page as an outline, with refs
       text [element]                    everything readable
@@ -124,7 +125,7 @@ enum Client {
       scroll up|down|top|bottom|<element>
       wait [--text words] [--element x] [--gone x] [--url part] [--timeout seconds]
       eval <javascript|-> [--timeout seconds]
-      console [--clear]                 what the page printed, and its errors
+      console [--clear]                 what this page printed, and its errors
 
     With an action:
       --snapshot    show the page afterwards

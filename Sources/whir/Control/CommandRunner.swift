@@ -13,6 +13,8 @@ final class CommandRunner {
     struct Reply {
         var text = ""
         var json: Any?
+        /// Something the caller should know that isn't the answer itself.
+        var note: String?
     }
 
     func answer(_ request: ControlRequest, _ client: ControlClient) {
@@ -22,7 +24,7 @@ final class CommandRunner {
                     throw CommandError("commands are turned off in Whir's settings, under Agents")
                 }
                 let reply = try await run(request, client)
-                var response = ControlResponse(text: reply.text)
+                var response = ControlResponse(text: reply.text, note: reply.note)
                 if let json = reply.json,
                    let data = try? JSONSerialization.data(
                        withJSONObject: json, options: [.fragmentsAllowed, .prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

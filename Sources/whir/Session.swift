@@ -140,6 +140,42 @@ final class Session: NSView {
         if let target, target.window === window { window.makeFirstResponder(target) }
     }
 
+    /// Where another panel fits best: beside this one if both halves would still
+    /// be of use, else below it, else wherever there is most space.
+    func room(beside target: PanelView) -> (panel: PanelView, axis: SplitNodeView.Axis) {
+        let usable = NSSize(width: 480, height: 260)
+        func fit(_ size: NSSize) -> SplitNodeView.Axis? {
+            if size.width / 2 >= usable.width { return .horizontal }
+            return size.height / 2 >= usable.height ? .vertical : nil
+        }
+        let sizes = settledSizes()
+        if let own = sizes.first(where: { $0.panel === target }), let axis = fit(own.size) { return (target, axis) }
+        let largest = sizes.sorted { $0.size.width * $0.size.height > $1.size.width * $1.size.height }
+        for (panel, size) in largest { if let axis = fit(size) { return (panel, axis) } }
+        // Nothing fits well, so at least leave the one asking its space.
+        guard let (panel, size) = largest.first(where: { $0.panel !== target }) ?? largest.first else { return (target, .horizontal) }
+        return (panel, size.width / usable.width >= size.height / usable.height ? .horizontal : .vertical)
+    }
+
+    /// The size of each panel once everything has stopped moving.
+    private func settledSizes() -> [(panel: PanelView, size: NSSize)] {
+        var found: [(panel: PanelView, size: NSSize)] = []
+        func walk(_ view: NSView, _ size: NSSize) {
+            if let panel = view as? PanelView { found.append((panel, size)) }
+            guard let split = view as? SplitNodeView else { return }
+            let share = split.restingRatio
+            if split.axis == .horizontal {
+                walk(split.first, NSSize(width: size.width * share, height: size.height))
+                walk(split.second, NSSize(width: size.width * (1 - share), height: size.height))
+            } else {
+                walk(split.first, NSSize(width: size.width, height: size.height * share))
+                walk(split.second, NSSize(width: size.width, height: size.height * (1 - share)))
+            }
+        }
+        walk(root, bounds.size)
+        return found
+    }
+
     // MARK: - Splitting
 
     /// Without `content`, a shell in the same folder. Without `focus`, the
@@ -158,6 +194,7 @@ final class Session: NSView {
         var made: SplitNodeView?
         keepingKeyboard {
             let container = SplitNodeView(axis: axis, ratio: 1, first: target, second: fresh)
+            container.restingRatio = 0.5
             container.gutter = 0
             made = container
             if let parent = target.split {
@@ -183,7 +220,7 @@ final class Session: NSView {
 
         Animator.run(duration: 0.32, { [weak self, weak container, weak fresh] t in
             guard let self, let container, let fresh else { return }
-            container.ratio = 1 - 0.5 * t
+            container.ratio = 1 - (1 - container.restingRatio) * t
             container.gutter = SplitNodeView.restingGutter * min(1, t * 1.8)
             fresh.alphaValue = min(1, t * 2.2)
             let scale = 0.97 + 0.03 * min(1, t * 2.2)
@@ -208,7 +245,8 @@ final class Session: NSView {
     /// Give a panel this share of the split it is in.
     func resize(_ panel: PanelView, to share: CGFloat) -> Bool {
         guard let split = panel.split else { return false }
-        split.ratio = split.first === panel ? share : 1 - share
+        split.restingRatio = split.first === panel ? share : 1 - share
+        split.ratio = split.restingRatio
         split.needsLayout = true
         split.layoutSubtreeIfNeeded()
         window?.invalidateCursorRects(for: split)

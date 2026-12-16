@@ -24,6 +24,8 @@ final class GhosttyVT {
     var onAgentReport: ((AgentReport) -> Void)?
     /// The shell is back at a prompt (OSC 133).
     var onPrompt: (() -> Void)?
+    /// The shell finished a command, and perhaps said with what exit code.
+    var onCommandEnd: ((Int32?) -> Void)?
 
     private(set) var cols: Int = 0
     private(set) var rows: Int = 0
@@ -438,6 +440,11 @@ private let ghosttyStatusCallback: @convention(c) (
 private let ghosttyPromptCallback: @convention(c) (
     GhosttyTerminal?, UnsafeMutableRawPointer?, UnsafePointer<GhosttyTerminalSemanticPrompt>?
 ) -> Void = { _, userdata, event in
-    guard let userdata, event?.pointee.kind == GHOSTTY_SEMANTIC_PROMPT_PROMPT_START else { return }
-    Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue().onPrompt?()
+    guard let userdata, let event = event?.pointee else { return }
+    let object = Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue()
+    switch event.kind {
+    case GHOSTTY_SEMANTIC_PROMPT_PROMPT_START: object.onPrompt?()
+    case GHOSTTY_SEMANTIC_PROMPT_COMMAND_END: object.onCommandEnd?(event.has_exit_code ? event.exit_code : nil)
+    default: break
+    }
 }

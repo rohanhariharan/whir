@@ -113,6 +113,8 @@ final class SplitNodeView: NSView {
 
     let axis: Axis
     var ratio: CGFloat
+    /// Where `ratio` is headed while the split opens.
+    var restingRatio: CGFloat
     var first: NSView
     var second: NSView
     weak var parentSplit: SplitNodeView?
@@ -125,6 +127,7 @@ final class SplitNodeView: NSView {
     init(axis: Axis, ratio: CGFloat, first: NSView, second: NSView) {
         self.axis = axis
         self.ratio = ratio
+        self.restingRatio = ratio
         self.first = first
         self.second = second
         super.init(frame: .zero)
@@ -198,6 +201,7 @@ final class SplitNodeView: NSView {
         let delta = (axis == .horizontal ? local.x : local.y) - start.origin
         let next = start.ratio + delta / usable
         ratio = min(0.92, max(0.08, next))
+        restingRatio = ratio
         window?.invalidateCursorRects(for: self)
         needsLayout = true
         layoutSubtreeIfNeeded()

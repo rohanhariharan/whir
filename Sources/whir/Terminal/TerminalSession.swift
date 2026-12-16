@@ -48,6 +48,10 @@ final class TerminalSession {
         let searchPath = [environment["PATH"], extra["PATH"]].compactMap { $0 }.joined(separator: ":")
         environment.merge(extra) { $1 }
         environment["PATH"] = searchPath
+        if let folder = CommandLink.zshFolder(for: path) {
+            environment["WHIR_ZDOTDIR"] = environment["ZDOTDIR"]
+            environment["ZDOTDIR"] = folder
+        }
 
         // Everything the child needs is made ready here. Between fork and exec
         // only this thread exists, so anything that allocates can deadlock on a

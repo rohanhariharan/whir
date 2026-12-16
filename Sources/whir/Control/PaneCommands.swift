@@ -93,21 +93,30 @@ extension CommandRunner {
         return url.path
     }
 
-    func axis(_ word: String?) throws -> SplitNodeView.Axis {
+    private func axis(_ word: String) throws -> SplitNodeView.Axis {
         switch word {
-        case nil, "right", "horizontal": return .horizontal
+        case "right", "horizontal": return .horizontal
         case "down", "vertical": return .vertical
-        case let other?: throw CommandError("split right or down, not '\(other)'", status: .usage)
+        default: throw CommandError("split right or down, not '\(word)'", status: .usage)
         }
     }
 
+    /// For a caller that didn't say where. It can't see the window, and would
+    /// otherwise halve its own pane again and again.
+    func findRoom(_ target: inout Place) -> SplitNodeView.Axis {
+        let room = target.session.room(beside: target.panel)
+        target.panel = room.panel
+        return room.axis
+    }
+
     private func split(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
-        let target = try arguments.option("--pane").map(place) ?? here(call)
+        var target = try arguments.option("--pane").map(place) ?? here(call)
         let directory = try directory(&arguments, call) ?? target.panel.content.workingDirectory
         let focus = arguments.flag("--focus")
         let command = arguments.command()
-        let axis = try axis(arguments.next())
+        let side = try arguments.next().map(axis)
         try arguments.finish()
+        let axis = side ?? findRoom(&target)
 
         let terminal = TerminalView(directory: directory)
         guard let fresh = target.session.split(target.panel, axis: axis, content: terminal, focus: false) else {
@@ -220,7 +229,12 @@ extension CommandRunner {
             throw CommandError("\(id) is a browser; use `whir browser snapshot \(id)` or `whir browser text \(id)`")
         }
         let text = terminal.text(lines: all ? nil : lines ?? terminal.ghostty?.rows ?? 24)
-        return Reply(text: text, json: ["pane": id, "text": text])
+        // A full-screen program draws over itself, so there is nothing further
+        // back. Without being told, an agent takes the screen for all of it.
+        let wantsMore = all || (lines ?? 0) > terminal.ghostty?.rows ?? 24
+        let note = wantsMore && terminal.ghostty?.isFullScreen == true
+            ? "\(id) is running a full-screen program, which keeps no history. This is only what is on its screen." : nil
+        return Reply(text: text, json: ["pane": id, "text": text], note: note)
     }
 
     private func wait(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
@@ -261,8 +275,15 @@ extension CommandRunner {
                 met = Date().timeIntervalSince(start) >= 0.8
             }
             guard met else { return nil }
-            let (state, message) = self.state(of: panel)
-            var json = ["pane": id, "state": state]
+            var (state, message) = self.state(of: panel)
+            var json: [String: Any] = ["pane": id, "state": state]
+            // An agent speaks for itself. For anything else the shell knows.
+            if terminal.activity == nil, terminal.isSettled == true, let code = terminal.exitCode {
+                state = code == 0 ? "finished" : "failed"
+                message = "exit code \(code)"
+                json["state"] = state
+                json["exitCode"] = Int(code)
+            }
             if !message.isEmpty { json["message"] = message }
             return Reply(text: message.isEmpty ? state : "\(state): \(message)", json: json)
         }

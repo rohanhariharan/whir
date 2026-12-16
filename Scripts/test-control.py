@@ -33,7 +33,7 @@ PAGES = {
 <script>host.attachShadow({mode:'open'}).innerHTML='<button>Shadow</button>'; console.log('hello',{a:1}); console.error('bad');
 setTimeout(()=>{throw new Error('boom')},10)
 who.addEventListener('keydown',e=>{window.lastKey=e.key+' '+e.isTrusted})</script>""",
-    "/two": "<!doctype html><title>Second</title><h1>Two</h1><button onclick=\"window.close()\">Close me</button>",
+    "/two": "<!doctype html><title>Second</title><h1>Two</h1><label>Size <select><option>Small<option>Large</select></label><button onclick=\"window.close()\">Close me</button>",
 }
 
 
@@ -95,7 +95,7 @@ def main():
     site = f"127.0.0.1:{server.server_port}"
 
     env = {k: v for k, v in os.environ.items() if not k.startswith("WHIR_")}
-    env.update(WHIR_SOCKET=SOCKET, WHIR_BACKGROUND="1")
+    env.update(WHIR_SOCKET=SOCKET, WHIR_BACKGROUND="1", SHELL="/bin/zsh")
     app = subprocess.Popen([WHIR], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(100):
@@ -124,7 +124,13 @@ def run(site):
     check("in the folder asked for", lambda: same(panes()["p2"]["directory"], "/usr"))
     check("without taking the keyboard", lambda: same([panes()[p]["focused"] for p in ("p1", "p2")], [True, False]))
     whir("send", "p2", "echo one$((1+1))three; pwd", "--enter")
-    check("send and read", lambda: has(whir("wait", "p2") + whir("read", "p2"), "idle", "one2three", "/usr"))
+    check("send and read", lambda: has(whir("wait", "p2") + whir("read", "p2"), "finished: exit code 0", "one2three", "/usr"))
+    whir("send", "p2", "sh -c 'exit 3'", "--enter")
+    check("says how a command failed", lambda: same(whir("wait", "p2"), "failed: exit code 3"))
+    check("and in numbers", lambda: same(json.loads(whir("wait", "p2", "--json")), {"pane": "p2", "state": "failed", "exitCode": 3, "message": "exit code 3"}))
+    whir("send", "p2", 'echo "<$ZDOTDIR|$WHIR_ZDOTDIR>"', "--enter")
+    whir("wait", "p2")
+    check("leaves the shell's own setup alone", lambda: has(whir("read", "p2"), f"\n<{os.environ.get('ZDOTDIR', '')}|>"))
     whir("send", "p2", "echo $WHIR_PANE; whir list --json | grep -c '\"id\"'; which whir", "--enter")
     time.sleep(0.5)
     whir("wait", "p2")
@@ -134,7 +140,7 @@ def run(site):
     check("a program that says nothing is running", lambda: same(panes()["p2"]["state"], "running"))
     check("wait runs out with its own code", lambda: has(whir("wait", "p2", "--timeout", "1", status=3), "nothing after 1 s"))
     whir("key", "p2", "ctrl-c")
-    check("ctrl-c ends it", lambda: same(whir("wait", "p2", "--timeout", "5"), "idle"))
+    check("ctrl-c ends it", lambda: same(whir("wait", "p2", "--timeout", "5"), "failed: exit code 130"))
     whir("send", "p2", "-", "--enter", stdin="printf '%s|' a b\nprintf 'second\\n'")
     time.sleep(0.5)
     check("several lines from a pipe", lambda: has(whir("read", "p2"), "a|b|second"))
@@ -143,10 +149,15 @@ def run(site):
     check("reads further back", lambda: has("\n" + whir("read", "p2", "--lines", "500"), "\n1\n2\n", "\n400"))
     check("and only the screen otherwise", lambda: "\n100\n" not in whir("read", "p2") or "too much")
     whir("send", "p2", "sleep 1.5; echo re''ady", "--enter")
-    check("wait for text", lambda: same(whir("wait", "p2", "--text", "ready", "--timeout", "6"), "idle"))
+    check("wait for text", lambda: same(whir("wait", "p2", "--text", "ready", "--timeout", "6").split(":")[0], "finished"))
+    whir("send", "p2", "printf '\\033[?1049h'; echo fu''ll; sleep 2; printf '\\033[?1049l'", "--enter")
+    whir("wait", "p2", "--text", "full")
+    noted = lambda *words: subprocess.run([WHIR, "read", "p2", *words], env={**os.environ, "WHIR_SOCKET": SOCKET}, capture_output=True, text=True).stderr
+    check("says when there is no more to read", lambda: has(noted("--all"), "keeps no history") is True and noted() == "" or (noted("--all"), noted()))
+    whir("wait", "p2")
 
     third = whir("split", "down", "--pane", "p2", "--", "sh", "-c", "echo 'a  b' $0; sleep 1")
-    check("runs a command, words intact", lambda: has(whir("wait", third) + whir("read", third), "idle", "a  b sh"))
+    check("runs a command, words intact", lambda: has(whir("wait", third) + whir("read", third), "finished", "a  b sh"))
     hidden = whir("new", "--new-workspace", "quiet", "--", "echo behind; stty size")
     whir("wait", hidden)
     check("a session in the background runs at a real size", lambda: (
@@ -157,6 +168,30 @@ def run(site):
     check("resize", lambda: has(whir("frames"), "panel="))
     whir("focus", hidden)
     check("focus shows it", lambda: same(panes()[hidden]["focused"], True))
+    whir("focus", "p1")
+
+    # Left to itself, every pane stays big enough to use
+    whir("new", "--new-workspace", "crowd")
+    crowd = list(panes())[-1]
+    opened = [whir("split", pane=crowd) for _ in range(3)] + [whir("browser", "open", pane=crowd)]
+    time.sleep(0.6)
+    for pane in opened[:3]:
+        whir("wait", pane)
+    sizes = {}
+    for pane in [crowd, *opened[:3]]:
+        whir("send", pane, "clear; stty size", "--enter")
+        whir("wait", pane)
+        sizes[pane] = [int(n) for n in whir("read", pane).split("stty size")[-1].split()[:2]]
+    check("new panes go where there is room", lambda: all(cols >= 50 for _, cols in sizes.values()) or sizes)
+    check("and not at the cost of the one asking", lambda: sizes[crowd][0] >= 15 or sizes)
+    quick = whir("split", "down", pane=crowd)
+    whir("resize", quick, "70%")
+    time.sleep(0.6)
+    shot = os.path.join(HOME, "crowd.png")
+    whir("focus", crowd)
+    whir("shot", shot)
+    for pane in [quick, *opened, crowd]:
+        whir("close", pane)
     whir("focus", "p1")
 
     # An agent that reports its state
@@ -237,6 +272,8 @@ def run(site):
     old = ref("Second page")
     check("follow a link", lambda: same(whir("browser", "click", page, old), f"Second\nhttp://{site}/two"))
     check("an old ref is refused", lambda: has(whir("browser", "click", page, old, status=1), "new snapshot"))
+    check("a menu isn't named after its choices", lambda: has(whir("browser", "snapshot", page), 'combobox "Size" value="Small"'))
+    check("each page has its own console", lambda: same(whir("browser", "console", page), ""))
     check("refs are never reused", lambda: (ref("Close me", whir("browser", "snapshot", page)) not in outline) or "reused")
     check("back", lambda: has(whir("browser", "back", page), "Shop"))
     check("waits for a slow page", lambda: has(whir("browser", "goto", page, site + "/slow"), "Other"))

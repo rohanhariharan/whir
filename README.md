@@ -99,7 +99,7 @@ path as `whir`, and `$WHIR_PANE` is the pane's name.
 
 ```sh
 whir list
-whir split right -- npm test     # prints the new pane's name, e.g. p2
+whir split -- npm test           # prints the new pane's name, e.g. p2
 whir send p2 "git status" --enter
 whir key p2 ctrl-c
 whir read p2 --lines 200
@@ -114,6 +114,10 @@ programs. Exit codes: 0 done, 1 failed, 2 not understood, 3 ran out of time.
 
 `whir guide` teaches an agent all of this, and `whir skill install` saves that
 guide where Claude Code finds it.
+
+`whir wait` says how a command ended, exit code included, if the shell is zsh.
+Whir starts zsh with `shell.zsh`, which loads your own setup and then adds that
+one report.
 
 Nothing a command opens takes the keyboard unless it is given `--focus`, and a
 command won't close the last pane.
