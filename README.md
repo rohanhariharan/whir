@@ -41,6 +41,25 @@ accent colour. A terminal without the keyboard draws its cursor hollow.
 Regions are told apart by surface colour: no dividers, gradients or blur. Every
 colour, including the terminal's 16, is in `Theme.swift`.
 
+## Agents
+
+Whir supports the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)
+(OSC 7501), so any agent that reports its state shows up in the sidebar with
+nothing to install. OpenCode does; Claude Code does from 2.1.295.
+
+| state | sidebar |
+|---|---|
+| working | three dots that bounce and flash in turn |
+| needs you | an amber mark and what it is asking |
+| finished, failed | a green or red mark until you open the session |
+
+A session shows its most urgent pane, and a folded workspace its most urgent
+session. With the sidebar closed, its button turns amber when an agent is
+waiting. An agent that goes from working straight to idle counts as finished.
+
+Needs you, finished and failed each have a sound, set in Settings (`⌘,`). The
+pane you are typing in stays silent.
+
 ## CLI
 
 The app listens on `~/Library/Application Support/whir/control.sock`, and the
@@ -51,6 +70,7 @@ whir split right        # or: whir split, whir panel
 whir split down
 whir close
 whir focus left|right|up|down
+whir settings
 whir shot /tmp/x.png    # dev: capture the window without quitting
 ```
 

@@ -104,6 +104,9 @@ final class TabHost: NSView {
             }
             self.refresh()
         }
+        sidebar.onEndEditing = { [weak self] in
+            if let session = self?.current, let panel = session.focused { session.focus(panel) }
+        }
         sidebar.onColor = { [weak self] index, colour in
             guard let self, self.workspaces.indices.contains(index) else { return }
             self.workspaces[index].colorIndex = colour
@@ -192,6 +195,10 @@ final class TabHost: NSView {
         session.onEmpty = { [weak self, weak session] in
             if let session { self?.close(session: session) }
         }
+        session.onActivity = { [weak self, weak session] terminal, old, new in
+            guard let self, let session else { return }
+            self.activityChanged(in: session, terminal: terminal, old: old, new: new)
+        }
         content.addSubview(session)
 
         let index = workspaces[activeWorkspace].sessions.count
@@ -239,7 +246,48 @@ final class TabHost: NSView {
         if let session = current, let panel = session.focused ?? session.allPanels().first {
             session.focus(panel)
         }
+        markSeenIfVisible()
     }
+
+    // MARK: - Agent status
+
+    private func activityChanged(
+        in session: Session, terminal: TerminalView, old: AgentActivity?, new: AgentActivity?
+    ) {
+        if let new, new.state != old?.state, let event = AgentEvent(new.state), !terminal.hasKeyboard {
+            // Wait a moment first: an agent that answers its own question, or
+            // starts the next step straight away, did not need you.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak terminal] in
+                guard let terminal, !terminal.hasKeyboard else { return }
+                // Gone because it was seen still counts; moved on does not.
+                let now = terminal.activity?.state
+                if now == new.state || (now == nil && new.state.waitsToBeSeen) { Sounds.shared.play(event) }
+            }
+        }
+        // This arrives while the terminal is still parsing, so react after it.
+        DispatchQueue.main.async { [weak self] in
+            self?.markSeenIfVisible()
+            self?.refresh()
+        }
+    }
+
+    /// The session on screen in the front window has been seen.
+    private func markSeenIfVisible() {
+        if window?.isKeyWindow == true { current?.markSeen() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+        if let window {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(windowBecameKey),
+                name: NSWindow.didBecomeKeyNotification, object: window
+            )
+        }
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) { markSeenIfVisible() }
 
     func selectNext() {
         guard let workspace = workspaces[safe: activeWorkspace], workspace.sessions.count > 1 else { return }
@@ -323,13 +371,18 @@ final class TabHost: NSView {
                     return TabInfo(
                         title: label.title,
                         detail: label.program == nil ? "" : label.folder,
-                        program: label.program
+                        program: label.program,
+                        activity: session.activity
                     )
                 },
                 selected: workspace.selected
             )
         }
         sidebar.activeWorkspace = activeWorkspace
+
+        // With the rail closed nothing else on screen says an agent is stuck.
+        let waiting = workspaces.contains { $0.sessions.contains { $0 !== current && $0.activity?.state == .blocked } }
+        railToggle.highlighted = !sidebarVisible && waiting
 
         if let current {
             let label = Self.label(for: current)

@@ -49,6 +49,12 @@ struct Theme {
     var tertiary: NSColor { pick(0x7c7c83, 0x77756e) }
     var cursor: NSColor { pick(0x6aa8ff, 0x2f6bb0) }
 
+    /// Agent states. Each also has its own shape, so colour is never the only
+    /// thing telling them apart.
+    var waiting: NSColor { pick(0xf0b34f, 0xa86400) }
+    var finished: NSColor { pick(0x86c96f, 0x3c7a2a) }
+    var failed: NSColor { pick(0xf0776c, 0xb8372b) }
+
     /// The edge on the panel that has the keyboard, once there is a choice.
     var focusRing: NSColor { cursor.withAlphaComponent(isDark ? 0.55 : 0.5) }
 

@@ -18,6 +18,12 @@ final class GhosttyVT {
     /// Replies the terminal produces for the program on the other end.
     var onWritePty: ((ArraySlice<UInt8>) -> Void)?
 
+    /// The program said what it is doing (OSC 7501). Having this set is also
+    /// what makes the terminal answer when a program asks if it can.
+    var onAgentReport: ((AgentReport) -> Void)?
+    /// The shell is back at a prompt (OSC 133).
+    var onPrompt: (() -> Void)?
+
     private(set) var cols: Int = 0
     private(set) var rows: Int = 0
 
@@ -51,6 +57,7 @@ final class GhosttyVT {
             UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
         )
         installWritePty()
+        installStatus()
     }
 
     deinit {
@@ -327,6 +334,19 @@ final class GhosttyVT {
         )
     }
 
+    private func installStatus() {
+        ghostty_terminal_set(
+            terminal,
+            GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS,
+            unsafeBitCast(ghosttyStatusCallback, to: UnsafeRawPointer.self)
+        )
+        ghostty_terminal_set(
+            terminal,
+            GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT,
+            unsafeBitCast(ghosttyPromptCallback, to: UnsafeRawPointer.self)
+        )
+    }
+
 }
 
 /// Trampoline: libghostty hands the reply bytes back to whichever terminal
@@ -337,4 +357,37 @@ private let ghosttyWritePtyCallback: @convention(c) (
     guard let userdata, let data, length > 0 else { return }
     let object = Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue()
     object.onWritePty?(ArraySlice(UnsafeBufferPointer(start: data, count: length)))
+}
+
+private let ghosttyStatusCallback: @convention(c) (
+    GhosttyTerminal?, UnsafeMutableRawPointer?, UnsafePointer<GhosttyTerminalProgramStatus>?
+) -> Void = { _, userdata, report in
+    guard let userdata, let report = report?.pointee else { return }
+    let object = Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue()
+
+    // The strings die with this call, so they are copied here.
+    func copy(_ string: GhosttyString) -> String {
+        guard let bytes = string.ptr, string.len > 0 else { return "" }
+        return String(decoding: UnsafeBufferPointer(start: bytes, count: string.len), as: UTF8.self)
+    }
+    let state: AgentState?
+    switch report.state {
+    case GHOSTTY_PROGRAM_STATUS_STATE_IDLE: state = .idle
+    case GHOSTTY_PROGRAM_STATUS_STATE_WORKING: state = .working
+    case GHOSTTY_PROGRAM_STATUS_STATE_DONE: state = .done
+    case GHOSTTY_PROGRAM_STATUS_STATE_BLOCKED: state = .blocked
+    case GHOSTTY_PROGRAM_STATUS_STATE_ERROR: state = .error
+    case GHOSTTY_PROGRAM_STATUS_STATE_CLEAR: state = nil
+    default: return
+    }
+    object.onAgentReport?(AgentReport(
+        id: copy(report.id), state: state, message: copy(report.message), title: copy(report.title)
+    ))
+}
+
+private let ghosttyPromptCallback: @convention(c) (
+    GhosttyTerminal?, UnsafeMutableRawPointer?, UnsafePointer<GhosttyTerminalSemanticPrompt>?
+) -> Void = { _, userdata, event in
+    guard let userdata, event?.pointee.kind == GHOSTTY_SEMANTIC_PROMPT_PROMPT_START else { return }
+    Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue().onPrompt?()
 }

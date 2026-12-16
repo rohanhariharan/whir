@@ -17,6 +17,7 @@ struct TabInfo: Equatable {
     var title: String
     var detail: String
     var program: String?
+    var activity: AgentActivity?
 }
 
 /// One workspace in the rail: a named group of sessions.
@@ -52,13 +53,13 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     static let width: CGFloat = 220
 
     var workspaces: [WorkspaceInfo] = [] {
-        didSet { if oldValue != workspaces { needsDisplay = true } }
+        didSet { if oldValue != workspaces { needsLayout = true; needsDisplay = true } }
     }
     var activeWorkspace = 0 {
-        didSet { if oldValue != activeWorkspace { needsDisplay = true } }
+        didSet { if oldValue != activeWorkspace { needsLayout = true; needsDisplay = true } }
     }
     var bookmarks: [Bookmark] = [] {
-        didSet { if oldValue != bookmarks { needsDisplay = true } }
+        didSet { if oldValue != bookmarks { needsLayout = true; needsDisplay = true } }
     }
 
     var onSelectSession: ((Int, Int) -> Void)?
@@ -69,9 +70,11 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     var onHeaderClick: ((Int) -> Void)?
     var onAddBookmark: ((String) -> Void)?
     var onRunBookmark: ((Int) -> Void)?
+    /// An inline field closed and the keyboard is free again.
+    var onEndEditing: (() -> Void)?
 
     /// Everything in the rail that answers to the pointer.
-    private enum Target: Equatable {
+    private enum Target: Hashable {
         case bookmark(Int)
         case addBookmark
         case workspace(Int)
@@ -86,9 +89,11 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     private let newSession = ChromeButton(symbol: "plus", label: "New session (⌘T)")
     private let newWorkspace = ChromeButton(symbol: "folder.badge.plus", label: "New workspace (⇧⌘N)")
 
-    private var renameField: NSTextField?
+    private var renameField: InlineField?
     private var renaming: Int?
-    private var bookmarkField: NSTextField?
+    private var bookmarkField: InlineField?
+    /// One per working agent on screen, keyed by the row it sits in.
+    private var dots: [Target: WorkingDots] = [:]
 
     private let inset: CGFloat = 10
     private let rowHeight: CGFloat = 30
@@ -119,6 +124,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         layer?.backgroundColor = Theme.current.chrome.cgColor
+        needsLayout = true
         needsDisplay = true
     }
 
@@ -128,6 +134,115 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         let y = (Chrome.barHeight - size) / 2
         newWorkspace.frame = NSRect(x: bounds.width - inset - size, y: y, width: size, height: size)
         newSession.frame = NSRect(x: newWorkspace.frame.minX - size - 2, y: y, width: size, height: size)
+        arrange()
+    }
+
+    // MARK: - Arranging
+
+    /// Work out where everything goes. Drawing, the pointer, tooltips and the
+    /// moving dots all read from this one pass.
+    private func arrange() {
+        targets = []
+        let width = bounds.width - inset * 2
+        let top = viewport.minY + 6 - scrollOffset
+        var y = top
+
+        if bookmarks.isEmpty {
+            targets.append((.addBookmark, NSRect(x: inset, y: y, width: width, height: rowHeight - 2)))
+        } else {
+            let tileWidth = (width - tileGap * CGFloat(columns - 1)) / CGFloat(columns)
+            for index in 0...bookmarks.count {
+                let rect = NSRect(
+                    x: inset + CGFloat(index % columns) * (tileWidth + tileGap),
+                    y: y + CGFloat(index / columns) * (tileHeight + tileGap),
+                    width: tileWidth, height: tileHeight
+                )
+                targets.append((index == bookmarks.count ? .addBookmark : .bookmark(index), rect))
+            }
+        }
+        y = targets.last?.rect.maxY ?? y
+        if let field = bookmarkField {
+            field.frame = fieldRect(below: y, top: top)
+            y = field.frame.maxY
+        }
+        y += 14
+
+        for (workspaceIndex, workspace) in workspaces.enumerated() {
+            targets.append((.workspace(workspaceIndex), NSRect(x: inset, y: y, width: width, height: sectionHeight)))
+            y += sectionHeight
+            if workspace.collapsed { y += 6; continue }
+            for sessionIndex in workspace.sessions.indices {
+                targets.append((
+                    .session(workspace: workspaceIndex, session: sessionIndex),
+                    NSRect(x: inset, y: y, width: width, height: rowHeight - 2)
+                ))
+                y += rowHeight
+            }
+            y += 12
+        }
+        contentHeight = y - top + 6
+        refreshTips()
+        placeDots()
+    }
+
+    /// With no saved commands the field replaces the row that opened it;
+    /// otherwise it takes a line of its own below the grid.
+    private func fieldRect(below y: CGFloat, top: CGFloat) -> NSRect {
+        NSRect(
+            x: inset, y: bookmarks.isEmpty ? top : y + 8,
+            width: bounds.width - inset * 2, height: rowHeight - 2
+        )
+    }
+
+    /// A folded workspace speaks for the sessions you can't see.
+    private func activity(for target: Target) -> AgentActivity? {
+        switch target {
+        case let .session(workspace, session):
+            return workspaces[safe: workspace]?.sessions[safe: session]?.activity
+        case let .workspace(index):
+            guard let workspace = workspaces[safe: index], workspace.collapsed else { return nil }
+            return workspace.sessions.compactMap(\.activity).max { $0.state < $1.state }
+        default:
+            return nil
+        }
+    }
+
+    /// Where a row's agent state goes: over the icon of a session, or beside the
+    /// chevron of a folded workspace.
+    private func markRect(for target: Target, in rect: NSRect) -> NSRect {
+        if case .workspace = target {
+            return NSRect(x: rect.maxX - 42, y: rect.midY - 7.5, width: 15, height: 15)
+        }
+        return NSRect(x: rect.minX + 8, y: rect.midY - 7.5, width: 15, height: 15)
+    }
+
+    private func placeDots() {
+        let theme = Theme.current
+        var stale = dots
+        for (target, rect) in targets where activity(for: target)?.state == .working {
+            guard rect.minY >= viewport.minY - 4 else { continue }
+            let view = stale.removeValue(forKey: target) ?? {
+                let fresh = WorkingDots(frame: .zero)
+                dots[target] = fresh
+                addSubview(fresh)
+                return fresh
+            }()
+            let mark = markRect(for: target, in: rect)
+            let size = WorkingDots.size
+            view.frame = NSRect(
+                x: mark.midX - size.width / 2, y: mark.midY - size.height / 2,
+                width: size.width, height: size.height
+            )
+            view.color = theme.ink
+        }
+        for (target, view) in stale {
+            view.removeFromSuperview()
+            dots[target] = nil
+        }
+    }
+
+    private func rect(of target: Target) -> NSRect? {
+        targets.first { $0.target == target }?.rect
     }
 
     // MARK: - Drawing
@@ -142,12 +257,8 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSBezierPath(rect: viewport).addClip()
 
-        targets = []
-        let top = viewport.minY + 6 - scrollOffset
-        var y = drawBookmarks(theme: theme, from: top)
-        y = drawSessions(theme: theme, from: y + 14)
-        contentHeight = y - top + 6
-        refreshTips()
+        drawBookmarks(theme: theme)
+        drawSessions(theme: theme)
     }
 
     private var viewport: NSRect {
@@ -163,39 +274,10 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     }
 
     /// Saved commands, four across, with the way to add another at the end.
-    private func drawBookmarks(theme: Theme, from top: CGFloat) -> CGFloat {
-        let width = bounds.width - inset * 2
-
-        if bookmarks.isEmpty {
-            let rect = NSRect(x: inset, y: top, width: width, height: rowHeight - 2)
-            targets.append((.addBookmark, rect))
-            guard bookmarkField == nil else { return rect.maxY }
-            let hot = hovered == .addBookmark
-            if hot { fill(rect, theme.hover) }
-            let ink = hot ? theme.ink : theme.secondary
-            Chrome.draw("plus", in: NSRect(x: rect.minX + 9, y: rect.midY - 6, width: 12, height: 12), color: ink)
-            Chrome.text(
-                "Save a command",
-                in: NSRect(x: rect.minX + 30, y: rect.minY, width: rect.width - 38, height: rect.height),
-                font: .systemFont(ofSize: 13), color: ink
-            )
-            return rect.maxY
-        }
-
-        let tileWidth = (width - tileGap * CGFloat(columns - 1)) / CGFloat(columns)
-        func slot(_ index: Int) -> NSRect {
-            NSRect(
-                x: inset + CGFloat(index % columns) * (tileWidth + tileGap),
-                y: top + CGFloat(index / columns) * (tileHeight + tileGap),
-                width: tileWidth,
-                height: tileHeight
-            )
-        }
-
+    private func drawBookmarks(theme: Theme) {
         for (index, bookmark) in bookmarks.enumerated() {
-            let rect = slot(index)
+            guard let rect = rect(of: .bookmark(index)) else { continue }
             let hot = hovered == .bookmark(index)
-            targets.append((.bookmark(index), rect))
             fill(rect, hot ? theme.selected : theme.hover, radius: 9)
             Chrome.drawProgram(
                 bookmark.program,
@@ -204,78 +286,104 @@ final class SidebarView: NSView, NSTextFieldDelegate {
             )
         }
 
-        let add = slot(bookmarks.count)
-        targets.append((.addBookmark, add))
+        guard let add = rect(of: .addBookmark) else { return }
         let hot = hovered == .addBookmark
-        if hot { fill(add, theme.hover, radius: 9) }
-        Chrome.draw(
-            "plus",
-            in: NSRect(x: add.midX - 6, y: add.midY - 6, width: 12, height: 12),
-            color: hot ? theme.ink : theme.tertiary
-        )
-        return bookmarkField.map { max(add.maxY, $0.frame.maxY + scrollOffset) } ?? add.maxY
+        let ink = hot ? theme.ink : theme.secondary
+        if bookmarks.isEmpty {
+            guard bookmarkField == nil else { return }
+            if hot { fill(add, theme.hover) }
+            Chrome.draw("plus", in: NSRect(x: add.minX + 9, y: add.midY - 6, width: 12, height: 12), color: ink)
+            Chrome.text(
+                "Save a command",
+                in: NSRect(x: add.minX + 30, y: add.minY, width: add.width - 38, height: add.height),
+                font: .systemFont(ofSize: 13), color: ink
+            )
+        } else {
+            if hot { fill(add, theme.hover, radius: 9) }
+            Chrome.draw(
+                "plus",
+                in: NSRect(x: add.midX - 6, y: add.midY - 6, width: 12, height: 12),
+                color: hot ? theme.ink : theme.tertiary
+            )
+        }
     }
 
-    private func drawSessions(theme: Theme, from top: CGFloat) -> CGFloat {
-        var y = top
-
+    private func drawSessions(theme: Theme) {
         for (workspaceIndex, workspace) in workspaces.enumerated() {
-            let header = NSRect(x: inset, y: y, width: bounds.width - inset * 2, height: sectionHeight)
-            targets.append((.workspace(workspaceIndex), header))
-
-            let hot = hovered == .workspace(workspaceIndex)
             let active = workspaceIndex == activeWorkspace
-            let color = hot ? theme.ink : (active ? theme.secondary : theme.tertiary)
-
-            var textX = header.minX + 9
-            if let tint = WorkspacePalette.color(workspace.colorIndex, dark: theme.isDark) {
-                tint.setFill()
-                NSBezierPath(ovalIn: NSRect(x: textX, y: header.midY - 3.5, width: 7, height: 7)).fill()
-                textX += 14
+            if let header = rect(of: .workspace(workspaceIndex)) {
+                drawHeader(workspace, index: workspaceIndex, in: header, theme: theme, active: active)
             }
-            Chrome.text(
-                workspace.name,
-                in: NSRect(x: textX, y: y, width: header.maxX - textX - 24, height: sectionHeight),
-                font: .systemFont(ofSize: 12, weight: .medium), color: color
-            )
-            // The chevron matters when there is something folded away or the
-            // pointer is here to fold it; otherwise it is noise on every row.
-            if hot || workspace.collapsed {
-                Chrome.draw(
-                    workspace.collapsed ? "chevron.right" : "chevron.down",
-                    in: NSRect(x: header.maxX - 18, y: header.midY - 4.5, width: 9, height: 9),
-                    color: color, weight: .semibold
-                )
-            }
-            y += sectionHeight
-
-            if workspace.collapsed { y += 6; continue }
-
             for (sessionIndex, tab) in workspace.sessions.enumerated() {
-                let rect = NSRect(x: inset, y: y, width: bounds.width - inset * 2, height: rowHeight - 2)
                 let target = Target.session(workspace: workspaceIndex, session: sessionIndex)
-                targets.append((target, rect))
+                guard let rect = rect(of: target) else { continue }
                 drawRow(
-                    tab, in: rect, theme: theme,
+                    tab, target: target, in: rect, theme: theme,
                     selected: active && sessionIndex == workspace.selected,
                     hot: hovered == target
                 )
-                y += rowHeight
             }
-            y += 12
         }
-        return y
     }
 
-    private func drawRow(_ tab: TabInfo, in rect: NSRect, theme: Theme, selected: Bool, hot: Bool) {
+    private func drawHeader(_ workspace: WorkspaceInfo, index: Int, in header: NSRect, theme: Theme, active: Bool) {
+        let target = Target.workspace(index)
+        let hot = hovered == target
+        let color = hot ? theme.ink : (active ? theme.secondary : theme.tertiary)
+
+        var textX = header.minX + 9
+        if let tint = WorkspacePalette.color(workspace.colorIndex, dark: theme.isDark) {
+            tint.setFill()
+            NSBezierPath(ovalIn: NSRect(x: textX, y: header.midY - 3.5, width: 7, height: 7)).fill()
+            textX += 14
+        }
+        let activity = activity(for: target)
+        Chrome.text(
+            workspace.name,
+            in: NSRect(
+                x: textX, y: header.minY,
+                width: header.maxX - textX - (activity == nil ? 24 : 48), height: header.height
+            ),
+            font: .systemFont(ofSize: 12, weight: .medium), color: color
+        )
+        // The chevron matters when there is something folded away or the pointer
+        // is here to fold it; otherwise it is noise on every row.
+        if hot || workspace.collapsed {
+            Chrome.draw(
+                workspace.collapsed ? "chevron.right" : "chevron.down",
+                in: NSRect(x: header.maxX - 18, y: header.midY - 4.5, width: 9, height: 9),
+                color: color, weight: .semibold
+            )
+        }
+        if let activity { drawMark(activity.state, in: markRect(for: target, in: header), theme: theme) }
+    }
+
+    /// Returns false when the state has no mark of its own.
+    @discardableResult
+    private func drawMark(_ state: AgentState, in rect: NSRect, theme: Theme) -> Bool {
+        switch state {
+        case .blocked:
+            Chrome.drawFilled("exclamationmark.circle.fill", in: rect, mark: theme.chrome, fill: theme.waiting)
+        case .done:
+            Chrome.drawFilled("checkmark.circle.fill", in: rect, mark: theme.chrome, fill: theme.finished)
+        case .error:
+            Chrome.drawFilled("xmark.circle.fill", in: rect, mark: theme.chrome, fill: theme.failed)
+        case .working: return true  // WorkingDots is on top of this spot
+        case .idle: return false
+        }
+        return true
+    }
+
+    private func drawRow(
+        _ tab: TabInfo, target: Target, in rect: NSRect, theme: Theme, selected: Bool, hot: Bool
+    ) {
         if selected { fill(rect, theme.selected) } else if hot { fill(rect, theme.hover) }
 
         let ink = selected || hot ? theme.ink : theme.secondary
-        Chrome.drawProgram(
-            tab.program,
-            in: NSRect(x: rect.minX + 8, y: rect.midY - 7.5, width: 15, height: 15),
-            color: ink
-        )
+        let mark = markRect(for: target, in: rect)
+        if !drawMark(tab.activity?.state ?? .idle, in: mark, theme: theme) {
+            Chrome.drawProgram(tab.program, in: mark, color: ink)
+        }
 
         let left = rect.minX + 30
         let right = rect.maxX - 9
@@ -284,12 +392,16 @@ final class SidebarView: NSView, NSTextFieldDelegate {
             in: NSRect(x: left, y: rect.minY, width: right - left, height: rect.height),
             font: .systemFont(ofSize: 13, weight: selected ? .medium : .regular), color: ink
         )
+        // What an agent is asking beats which folder it is asking from.
+        let asking = tab.activity?.state == .blocked ? tab.activity?.message ?? "" : ""
+        let detail = asking.isEmpty ? tab.detail : asking
         let detailX = left + used + 7
-        if !tab.detail.isEmpty, right - detailX > 24 {
+        if !detail.isEmpty, right - detailX > 24 {
             Chrome.text(
-                tab.detail,
+                detail,
                 in: NSRect(x: detailX, y: rect.minY, width: right - detailX, height: rect.height),
-                font: .systemFont(ofSize: 12), color: selected ? theme.secondary : theme.tertiary
+                font: .systemFont(ofSize: 12),
+                color: asking.isEmpty ? (selected ? theme.secondary : theme.tertiary) : theme.waiting
             )
         }
     }
@@ -302,7 +414,11 @@ final class SidebarView: NSView, NSTextFieldDelegate {
             switch entry.target {
             case let .bookmark(index): return (entry.rect, bookmarks[index].command as NSString)
             case .addBookmark: return bookmarks.isEmpty ? nil : (entry.rect, "Save a command")
-            default: return nil
+            case .session:
+                // The row cuts a long question short.
+                guard let activity = activity(for: entry.target), !activity.message.isEmpty else { return nil }
+                return (entry.rect, activity.message as NSString)
+            case .workspace: return nil
             }
         }
         guard !fresh.elementsEqual(tips, by: { $0.rect == $1.rect && $0.text == $1.text }) else { return }
@@ -344,6 +460,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         guard next != scrollOffset else { return }
         scrollOffset = next
         hovered = nil
+        needsLayout = true
         needsDisplay = true
     }
 
@@ -426,77 +543,127 @@ final class SidebarView: NSView, NSTextFieldDelegate {
 
     // MARK: - Editing in place
 
-    private func makeField(in rect: NSRect, size: CGFloat) -> NSTextField {
-        let theme = Theme.current
-        let field = NSTextField(frame: rect)
-        field.isBordered = false
-        field.drawsBackground = true
-        field.backgroundColor = theme.selected
-        field.textColor = theme.ink
-        field.focusRingType = .none
-        field.font = .systemFont(ofSize: size)
-        field.usesSingleLineMode = true
-        field.cell?.isScrollable = true
+    private func open(_ field: InlineField) {
         field.delegate = self
-        return field
+        addSubview(field)
+        // Place it first: a field with no size refuses to start editing.
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        field.focus()
+        needsDisplay = true
     }
 
     private func beginBookmark() {
-        guard bookmarkField == nil,
-              let rect = targets.first(where: { $0.target == .addBookmark })?.rect else { return }
-        // With no saved commands the field replaces the row that opened it;
-        // otherwise it takes a full line of its own below the grid.
-        let y = bookmarks.isEmpty ? rect.midY - 10 : rect.maxY + 10
-        let field = makeField(
-            in: NSRect(x: inset + 6, y: y, width: bounds.width - inset * 2 - 12, height: 20), size: 13
-        )
-        field.placeholderString = "Command"
-        addSubview(field)
+        guard bookmarkField == nil else { return }
+        let field = InlineField(text: "", placeholder: "Command", size: 13)
         bookmarkField = field
-        window?.makeFirstResponder(field)
-        needsDisplay = true
+        open(field)
     }
 
-    private func finishBookmark() {
+    private func finishBookmark(commit: Bool) {
         guard let field = bookmarkField else { return }
-        let command = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let command = field.text
         bookmarkField = nil
         field.removeFromSuperview()
-        if !command.isEmpty { onAddBookmark?(command) }
-        needsDisplay = true
+        if commit, !command.isEmpty { onAddBookmark?(command) }
+        endEditing()
     }
 
     private func beginRename(_ index: Int) {
-        guard workspaces.indices.contains(index),
-              let rect = targets.first(where: { $0.target == .workspace(index) })?.rect else { return }
-
+        guard let workspace = workspaces[safe: index], let rect = rect(of: .workspace(index)) else { return }
         finishRename(commit: false)
         renaming = index
-        let field = makeField(
-            in: NSRect(x: rect.minX + 7, y: rect.midY - 9, width: rect.width - 14, height: 18), size: 12
-        )
-        field.stringValue = workspaces[index].name
-        addSubview(field)
+        let field = InlineField(text: workspace.name, placeholder: "", size: 12, weight: .medium)
+        field.frame = rect
         renameField = field
-        window?.makeFirstResponder(field)
-        field.currentEditor()?.selectAll(nil)
+        open(field)
     }
 
     private func finishRename(commit: Bool) {
         guard let field = renameField, let index = renaming else { return }
-        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = field.text
         renameField = nil
         renaming = nil
         field.removeFromSuperview()
         if commit, !text.isEmpty { onRename?(index, text) }
+        endEditing()
+    }
+
+    private func endEditing() {
+        needsLayout = true
         needsDisplay = true
+        if bookmarkField == nil, renameField == nil { onEndEditing?() }
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {
-        if notification.object as? NSTextField === bookmarkField {
-            finishBookmark()
-        } else {
-            finishRename(commit: true)
-        }
+        finishRename(commit: true)
+        finishBookmark(commit: true)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+        finishRename(commit: false)
+        finishBookmark(commit: false)
+        return true
+    }
+}
+
+/// A text field the shape of the row it replaces, so editing in place looks
+/// like the row itself became editable.
+final class InlineField: NSView {
+    private let field = NSTextField()
+
+    var delegate: NSTextFieldDelegate? {
+        get { field.delegate }
+        set { field.delegate = newValue }
+    }
+
+    var text: String { field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    init(text: String, placeholder: String, size: CGFloat, weight: NSFont.Weight = .regular) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        layer?.borderWidth = 1
+
+        field.stringValue = text
+        field.placeholderString = placeholder
+        field.font = .systemFont(ofSize: size, weight: weight)
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        addSubview(field)
+        paint()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func focus() {
+        window?.makeFirstResponder(field)
+        field.currentEditor()?.selectAll(nil)
+    }
+
+    override func layout() {
+        super.layout()
+        // NSTextField pads its text by 2pt, so 7 lines it up with the 9 that
+        // rows use and the name does not shift when editing starts.
+        let height = ceil(field.intrinsicContentSize.height)
+        field.frame = NSRect(
+            x: 7, y: ((bounds.height - height) / 2).rounded(), width: bounds.width - 14, height: height
+        )
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        paint()
+    }
+
+    private func paint() {
+        let theme = Theme.current
+        field.textColor = theme.ink
+        layer?.backgroundColor = theme.selected.cgColor
+        layer?.borderColor = theme.focusRing.cgColor
     }
 }

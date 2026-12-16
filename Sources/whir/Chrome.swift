@@ -64,6 +64,15 @@ enum Chrome {
         ))
     }
 
+    /// A filled symbol in two colours, so the mark inside its circle shows.
+    static func drawFilled(_ name: String, in rect: NSRect, mark: NSColor, fill: NSColor) {
+        let size = NSImage.SymbolConfiguration(pointSize: rect.height, weight: .semibold)
+        let colors = NSImage.SymbolConfiguration(paletteColors: [mark, fill])
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(size.applying(colors))?
+            .draw(in: rect)
+    }
+
     /// Fit the glyph inside `rect`, centred, keeping its aspect ratio.
     static func draw(
         _ name: String,
@@ -93,6 +102,8 @@ final class ChromeButton: NSView {
 
     var onClick: (() -> Void)?
     private let symbol: String
+    /// Something behind this button needs attention.
+    var highlighted = false { didSet { if oldValue != highlighted { needsDisplay = true } } }
     private var hovered = false { didSet { needsDisplay = true } }
     private var pressed = false { didSet { needsDisplay = true } }
 
@@ -124,7 +135,7 @@ final class ChromeButton: NSView {
         Chrome.draw(
             symbol,
             in: bounds.insetBy(dx: 5.5, dy: 5.5),
-            color: hovered ? theme.ink : theme.secondary
+            color: highlighted ? theme.waiting : (hovered ? theme.ink : theme.secondary)
         )
     }
 

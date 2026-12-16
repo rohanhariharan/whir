@@ -9,6 +9,8 @@ final class Session: NSView {
     /// Called when the last panel is asked to close: the tab (or the window)
     /// decides what that means.
     var onEmpty: (() -> Void)?
+    /// An agent in one of the panels changed state.
+    var onActivity: ((TerminalView, _ old: AgentActivity?, _ new: AgentActivity?) -> Void)?
 
     override init(frame: NSRect) {
         let first = PanelView(frame: .zero)
@@ -85,6 +87,19 @@ final class Session: NSView {
             guard let self, let panel else { return }
             self.close(panel)
         }
+        panel.terminal.onActivity = { [weak self, weak panel] old, new in
+            guard let self, let panel else { return }
+            self.onActivity?(panel.terminal, old, new)
+        }
+    }
+
+    /// The most urgent thing happening in any panel.
+    var activity: AgentActivity? {
+        allPanels().compactMap(\.terminal.activity).max { $0.state < $1.state }
+    }
+
+    func markSeen() {
+        for panel in allPanels() { panel.terminal.markSeen() }
     }
 
     /// Point a node at the split that now holds it. Panels and splits keep that

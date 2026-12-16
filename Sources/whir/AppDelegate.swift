@@ -48,11 +48,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(mainWindowWillClose),
+            name: NSWindow.willCloseNotification, object: window
+        )
+
         startControl()
 
         if let shot = ProcessInfo.processInfo.environment["WHIR_SHOT"] {
             scheduleScreenshot(to: shot)
         }
+    }
+
+    /// Settings is an accessory: the app ends with its main window.
+    @objc private func mainWindowWillClose(_ notification: Notification) {
+        SettingsWindow.shared.close()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -102,6 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tabs.toggleSidebar()
         case "workspace new":
             tabs.addWorkspace()
+        case "settings":
+            SettingsWindow.shared.show()
         default:
             if lower == "where" {
                 let frame = window.frame
@@ -152,7 +164,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func splitDown(_ sender: Any?) {
         tabs.current?.split(axis: .vertical)
     }
-    @objc private func closePanel(_ sender: Any?) { tabs.current?.close() }
+    @objc private func closePanel(_ sender: Any?) {
+        // ⌘W closes whatever is in front, and that may be Settings.
+        if let front = NSApp.keyWindow, front !== window { front.performClose(sender) }
+        else { tabs.current?.close() }
+    }
+    @objc private func showSettings(_ sender: Any?) { SettingsWindow.shared.show() }
     @objc private func focusLeft(_ sender: Any?) { tabs.current?.focus(direction: .left) }
     @objc private func focusRight(_ sender: Any?) { tabs.current?.focus(direction: .right) }
     @objc private func focusUp(_ sender: Any?) {
@@ -210,6 +227,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About whir", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        add(appMenu, "Settings…", #selector(showSettings(_:)), ",")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit whir", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu

@@ -18,6 +18,11 @@ final class TerminalView: NSView {
     /// The shell finished and this terminal has nothing left to show.
     var onExit: (() -> Void)?
 
+    /// What the agent in here is up to, and a call when that changes.
+    var activity: AgentActivity? { records.summary }
+    var onActivity: ((_ old: AgentActivity?, _ new: AgentActivity?) -> Void)?
+    private var records = AgentRecords()
+
     private var started = false
     private var cellW: CGFloat = 8
     private var cellH: CGFloat = 16
@@ -58,6 +63,9 @@ final class TerminalView: NSView {
             // make a terminal look like a terminal to a program.
             self?.session.write(Array(bytes))
         }
+
+        ghostty?.onAgentReport = { [weak self] report in self?.updateRecords { $0.apply(report) } }
+        ghostty?.onPrompt = { [weak self] in self?.updateRecords { $0.programEnded() } }
 
         session.onOutput = { [weak self] chunk in
             guard let self else { return }
@@ -190,10 +198,28 @@ final class TerminalView: NSView {
         let timer = Timer(timeInterval: 0.6, repeats: true) { [weak self] _ in
             guard let self else { return }
             let name = self.session.foregroundProgram()
-            if name != self.program { self.program = name }
+            guard name != self.program else { return }
+            self.program = name
+            // Most shells never announce their prompt, so the shell taking the
+            // terminal back is the other sign that the program is gone.
+            if name == nil { self.updateRecords { $0.programEnded() } }
         }
         RunLoop.main.add(timer, forMode: .common)
         programTimer = timer
+    }
+
+    // MARK: - Agent status
+
+    private func updateRecords(_ change: (inout AgentRecords) -> Void) {
+        let old = records.summary
+        change(&records)
+        let new = records.summary
+        if old != new { onActivity?(old, new) }
+    }
+
+    /// Someone has looked, so "finished" and "failed" have done their job.
+    func markSeen() {
+        updateRecords { $0.markSeen() }
     }
 
     // MARK: - Rendering
@@ -246,7 +272,7 @@ final class TerminalView: NSView {
     }
 
     /// Typing goes here. Anywhere else the cursor is drawn hollow.
-    private var hasKeyboard: Bool {
+    var hasKeyboard: Bool {
         window?.isKeyWindow == true && window?.firstResponder === self
     }
 

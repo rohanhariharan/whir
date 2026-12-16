@@ -15,7 +15,6 @@ final class PanelView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.cornerRadius = 10
-        layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         layer?.backgroundColor = Theme.current.pane.cgColor
         layer?.borderWidth = 0
