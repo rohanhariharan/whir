@@ -64,6 +64,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
 
     var onSelectSession: ((Int, Int) -> Void)?
     var onNewSession: (() -> Void)?
+    var onOpenProject: (() -> Void)?
     var onNewWorkspace: (() -> Void)?
     var onRename: ((Int, String) -> Void)?
     var onColor: ((Int, Int) -> Void)?
@@ -88,6 +89,9 @@ final class SidebarView: NSView, NSTextFieldDelegate {
 
     private let newSession = ChromeButton(symbol: "plus", label: "New session (⌘T)")
     private let newWorkspace = ChromeButton(symbol: "folder.badge.plus", label: "New workspace (⇧⌘N)")
+
+    private let openProject = ChromeButton(symbol: "arrow.triangle.branch", label: "Changes, files and history (⌥⌘G)")
+    private let footerHeight: CGFloat = 42
 
     private var renameField: InlineField?
     private var renaming: Int?
@@ -115,6 +119,8 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         layer?.backgroundColor = Theme.current.chrome.cgColor
         newSession.onClick = { [weak self] in self?.onNewSession?() }
         newWorkspace.onClick = { [weak self] in self?.onNewWorkspace?() }
+        openProject.onClick = { [weak self] in self?.onOpenProject?() }
+        addSubview(openProject)
         addSubview(newSession)
         addSubview(newWorkspace)
     }
@@ -134,6 +140,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         let y = (Chrome.barHeight - size) / 2
         newWorkspace.frame = NSRect(x: bounds.width - inset - size, y: y, width: size, height: size)
         newSession.frame = NSRect(x: newWorkspace.frame.minX - size - 2, y: y, width: size, height: size)
+        openProject.frame = NSRect(x: inset, y: bounds.height - (footerHeight + size) / 2, width: size, height: size)
         arrange()
     }
 
@@ -264,7 +271,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     private var viewport: NSRect {
         NSRect(
             x: 0, y: Chrome.barHeight,
-            width: bounds.width, height: max(0, bounds.height - Chrome.barHeight)
+            width: bounds.width, height: max(0, bounds.height - Chrome.barHeight - footerHeight)
         )
     }
 

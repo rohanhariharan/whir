@@ -94,6 +94,20 @@ links, raw HTML is limited, and scripts never run.
 The pane is for them. To read the document yourself, read the file. Leave it
 open when you finish, unless they have moved on from it.
 
+## Show what changed
+
+When you have finished a change the person may want to review, show it to them:
+
+```sh
+whir diff                                # what isn't committed yet
+whir diff main                           # everything since the branch left main
+```
+
+It opens beside you, prints the pane's name, and keeps up as files change.
+Asking again finds the same pane. It is only for looking, and only for them: use
+`git diff` yourself. The pane also has the project's files, history and pull
+requests, which the person can click through.
+
 ## Browser
 
 ```sh

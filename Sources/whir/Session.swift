@@ -102,6 +102,17 @@ final class Session: NSView {
             guard let self, let panel else { return }
             self.open(url, beside: panel)
         }
+        panel.project?.onOpenPage = { [weak self, weak panel] url in
+            guard let self, let panel else { return }
+            self.open(url, beside: panel)
+        }
+        panel.project?.onRun = { [weak self, weak panel] command in
+            guard let self, let panel else { return }
+            let terminal = TerminalView(directory: panel.content.workingDirectory)
+            let room = self.room(beside: panel)
+            self.split(room.panel, axis: room.axis, content: terminal)
+            terminal.run(command)
+        }
         // A link that asks for a window of its own gets a panel instead.
         panel.browser?.onOpen = { [weak self, weak panel] fresh in
             guard let self, let panel else { return }
@@ -118,6 +129,22 @@ final class Session: NSView {
             ? ReaderView(file: url, directory: directory) : BrowserView(url: url, directory: directory)
         let room = room(beside: target)
         return split(room.panel, axis: room.axis, content: content, focus: focus)
+    }
+
+    /// The project a panel is in. Asked for again, it is the same pane, as it
+    /// was left unless what to compare with is given.
+    @discardableResult
+    func openProject(
+        beside target: PanelView, axis: SplitNodeView.Axis? = nil, changesSince base: String?? = nil, focus takesFocus: Bool = true
+    ) -> PanelView? {
+        let folder = target.content.workingDirectory ?? NSHomeDirectory()
+        if let open = allPanels().first(where: { $0.project?.contains(folder) == true }) {
+            if let base { open.project!.compare(with: base) }
+            if takesFocus { focus(open) }
+            return open
+        }
+        let room = axis.map { (target, $0) } ?? room(beside: target)
+        return split(room.0, axis: room.1, content: ProjectView(folder: folder, base: base ?? nil), focus: takesFocus)
     }
 
     /// The most urgent thing happening in any panel.

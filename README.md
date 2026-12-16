@@ -165,6 +165,28 @@ web becomes a link, because fetching it would tell its server you were reading.
 A link to any other kind of file points it out in Finder. Markdown is parsed by
 marked and coloured by highlight.js, bundled by `Scripts/build-markdown.sh`.
 
+## Project
+
+The branch icon at the bottom of the sidebar, `⌥⌘G` or `whir diff` opens the git
+project you are in, beside the terminal:
+
+- Changes: what isn't committed yet. `whir diff main` shows everything since the
+  branch left main instead.
+- Files: the project as a tree, leaving out what git ignores.
+- History: each commit and what it changed.
+- Pull Requests: what is open on GitHub, with reviews, checks and changes.
+
+It keeps up as files change, and only while it is on screen. It never changes
+the project: nothing is staged, committed or undone from here.
+
+Only Pull Requests needs an account. It uses GitHub's own `gh`, which holds the
+sign-in. Authenticate runs `gh auth login` in a pane, and Whir never asks for
+the token. Nothing contacts GitHub until you open that tab.
+
+A project can carry settings that name programs for git to run, such as a diff
+tool or a file monitor. Those are turned off for what Whir asks git. The pages
+have scripting turned off, as documents do.
+
 ## Browser
 
 | binding | action |

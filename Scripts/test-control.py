@@ -6,7 +6,7 @@
 It starts a copy with its own socket, behind your other windows, and serves its
 own test pages, so nothing you have open is touched.
 """
-import base64, http.server, json, os, subprocess, sys, tempfile, threading, time
+import base64, http.server, json, os, re, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WHIR = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, ".build/debug/whir"))
@@ -97,7 +97,8 @@ def main():
     site = f"127.0.0.1:{server.server_port}"
 
     env = {k: v for k, v in os.environ.items() if not k.startswith("WHIR_")}
-    env.update(WHIR_SOCKET=SOCKET, WHIR_BACKGROUND="1", SHELL="/bin/zsh")
+    env.update(WHIR_SOCKET=SOCKET, WHIR_BACKGROUND="1", SHELL="/bin/zsh", PATH=os.path.join(HOME, "tools") + ":" + env["PATH"])
+    fake_gh()
     app = subprocess.Popen([WHIR], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(100):
@@ -173,6 +174,257 @@ TWISTED = """<math><mtext><table><mglyph><style><!--</style><img title="--&gt;&l
 
 <a href="http://SITE/leak-a"><form><math><mtext></form><form><mglyph><svg><mtext><textarea><path id="</textarea><img onerror=x() src=http://SITE/leak-b>">
 """
+
+
+# Stands in for GitHub's gh: answers from files, or not at all.
+GH = """#!/bin/sh
+cd HOME/gh; echo "$*" >> asked
+case "$(cat mode)" in
+  out) [ "$2" = login ] && { echo in > mode; exit; }
+    echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4;;
+  elsewhere) echo "none of the git remotes configured for this repository point to a known GitHub host" >&2; exit 1;;
+  broken) echo "error connecting to api.github.com" >&2; exit 1;;
+esac
+case "$1 $2" in
+  "api user") echo ada;;
+  "pr list") cat list.json;;
+  "pr view") cat view.json;;
+  "pr diff") cat diff.patch;;
+  "auth status") ;;
+  "auth login") ;;
+  *) echo "unexpected: $*" >&2; exit 1;;
+esac
+"""
+
+
+def fake_gh():
+    for name in ("tools", "gh"):
+        os.makedirs(os.path.join(HOME, name))
+    path = os.path.join(HOME, "tools", "gh")
+    with open(path, "w") as file:
+        file.write(GH.replace("HOME", HOME))
+    os.chmod(path, 0o755)
+
+
+def projects(site):
+    folder = os.path.join(HOME, "shop")
+    os.makedirs(os.path.join(folder, "src", "deep"))
+    odd = ["with space.txt", 'quo"te.txt', "tab\there.txt", "caf\u00e9.txt", "-dash.txt", "<b onclick=x()>.txt", "b b/b b.txt"]
+
+    def git(*words, cwd=folder):
+        result = subprocess.run(["git", "-c", "user.name=Ada", "-c", "user.email=ada@example.com", "-c", "commit.gpgsign=false", *words], cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20)
+        return result.stdout
+
+    def write(name, text, root=folder):
+        path = os.path.join(root, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as file:
+            file.write(text)
+
+    shell = whir("new", "--cwd", HOME, "--focus")
+    whir("wait", shell)
+    check("not a project", lambda: has(whir("diff", pane=shell, status=1), "isn't in a git project"))
+    git("init", "-qb", "main")
+    write("first.txt", "hello\n")
+    whir("send", shell, f"cd {folder}", "--enter")
+    whir("wait", shell)
+    pane = whir("diff", pane=shell)
+    look = lambda code: whir("document", pane, code)
+    html = lambda: look("reader.html()")
+    words = lambda: look("document.querySelector('article').innerText")
+
+    def until(test, seconds=8):
+        for _ in range(seconds * 10):
+            if test():
+                return True
+            time.sleep(0.1)
+        return f"not in time: {words()[:1500]}"
+
+    check("a project with no commits yet", lambda: has(words(), "Not committed yet on main", "first.txt", "new", "hello"))
+    for name in odd:
+        write(name, "one\ntwo\nthree\n")
+    write("src/deep/total.js", "const a = 1\nexport const total = (x) => x.price + 1\n" + "// filler\n" * 30 + "const end = 1\n")
+    write("gone.txt", "bye\n")
+    write("move.txt", "".join(f"line {n}\n" for n in range(20)))
+    with open(os.path.join(folder, "picture.bin"), "wb") as file:
+        file.write(bytes(range(256)))
+    git("add", "-A")
+    git("commit", "-qm", "First <i>commit</i>", "-m", "With a body.")
+    check("notices a commit", lambda: until(lambda: "Everything is committed on main" in words()))
+
+    for name in odd:
+        write(name, "one\nTWO\nthree\n")
+    check("notices edits", lambda: until(lambda: look("document.querySelectorAll('.file').length") == str(len(odd))))
+    check("  whatever the files are called", lambda: same(json.loads(look("JSON.stringify([...document.querySelectorAll('.file')].map(x => x.id.slice(5)).sort())")), sorted(odd)))
+    check("  with what changed", lambda: has(html(), 'class="line del" data-n="2 \u2212">two</div>', 'class="line add" data-n="2 +">TWO</div>'))
+    check("  and no markup from a name", lambda: same(look("document.querySelectorAll('[onclick], article b').length"), "0"))
+    git("checkout", "-q", ".")
+    write("src/deep/total.js", "const a = 1\nexport const total = (x) => Number(x.price) + 1\n" + "// filler\n" * 30 + "const end = 2\n")
+    git("rm", "-q", "gone.txt")
+    git("mv", "move.txt", "moved.txt")
+    with open(os.path.join(folder, "picture.bin"), "wb") as file:
+        file.write(bytes(range(255)))
+    os.chmod(os.path.join(folder, "first.txt"), 0o755)
+    write("src/new.py", "def f():\n    return '</div><script>1</script>'\n")
+    write(".gitignore", "secret.env\n")
+    write("secret.env", "KEY=1\n")
+    check("new, deleted, renamed and not text", lambda: until(lambda: all(w in words() for w in ("src/new.py new", "gone.txt deleted", "renamed from move.txt", "can now be run", "Not text", ".gitignore"))))
+    check("  leaves out what git ignores", lambda: "KEY=1" not in words() or words())
+    check("  marks the words that changed", lambda: has(html(), "<mark>") if look("[...document.querySelectorAll('.add mark')].map(x => x.textContent).join('')").startswith("Number(") else html())
+    check("  code in colour, and only as text", lambda: has(html(), 'hljs-keyword">def', "&lt;script&gt;") if look("document.querySelectorAll('article script').length") == "0" else html())
+    check("  a gap where lines are left out", lambda: same(look("document.querySelectorAll('[id=\"file:src/deep/total.js\"] .gap').length"), "1"))
+    check("the same pane again", lambda: same(whir("diff", pane=shell), pane))
+    write("inner/deep/x.txt", "inner\n")
+    git("init", "-q", cwd=os.path.join(folder, "inner"))
+    whir("send", shell, f"cd {folder}/src/deep", "--enter")
+    whir("wait", shell)
+    check("  from a folder inside", lambda: same(whir("diff", pane=shell), pane))
+    whir("send", shell, f"cd {folder}/inner/deep", "--enter")
+    whir("wait", shell)
+    inner = whir("diff", pane=shell)
+    check("  but not for a project inside", lambda: inner != pane or inner)
+    whir("close", inner)
+    whir("send", shell, f"cd {folder}", "--enter")
+    whir("wait", shell)
+    subprocess.run(["/bin/rm", "-r", os.path.join(folder, "inner")], check=True)
+
+    # Your place, while files before and after change.
+    write("zlong.txt", "".join(f"row {n}\n" for n in range(400)))
+    until(lambda: "row 399" in words())
+    look("document.getElementById('file:zlong.txt').scrollIntoView(), scrollBy(0, 2000), 1")
+    top = "document.getElementById('file:zlong.txt').getBoundingClientRect().top"
+    before = look(top)
+    write("aaa.txt", "pushes everything down\n" * 50)
+    until(lambda: "aaa.txt" in words())
+    check("keeps your place", lambda: same(look(f"Math.round({top})"), str(round(float(before)))))
+    write("huge.txt", "x\n" * 5000)
+    check("a long one waits to be asked", lambda: until(lambda: "Show all 5,000 lines" in words()))
+    look("project.expand('huge.txt'), 1")
+    check("  and then shows", lambda: same(look("document.querySelectorAll('[id=\"file:huge.txt\"] .line').length"), "5000"))
+    for name in ("zlong.txt", "aaa.txt", "huge.txt"):
+        os.remove(os.path.join(folder, name))
+
+    git("add", "-A")
+    git("commit", "-qm", "Second")
+    git("checkout", "-qb", "side", "HEAD~1")
+    write("side.txt", "from the side\n")
+    git("add", "-A")
+    git("commit", "-qm", "On the side")
+    check("against a branch", lambda: whir("diff", "main", pane=shell) == pane and until(lambda: "Changed since main" in words() and "side.txt" in words() and "new.py" not in words()))
+    check("no such branch", lambda: has(whir("diff", "nope", pane=shell, status=1), "called nope"))
+    check("nor an option for git", lambda: has(whir("diff", "--output=/tmp/x", pane=shell, status=2), "didn't understand"))
+    whir("diff", pane=shell)
+    write("first.txt", "side\n")
+    git("commit", "-qam", "clash")
+    git("checkout", "-q", "main")
+    write("first.txt", "main\n")
+    git("commit", "-qam", "other")
+    git("merge", "side")
+    check("a conflict", lambda: until(lambda: "first.txt conflict" in words() and "<<<<<<<" in words()))
+    git("merge", "--abort")
+
+    def click(selector):
+        look(f"document.querySelector('{selector}').click(), 1")
+
+    def tab(name):
+        whir("develop-tab", pane, name)
+        kind = {"Pull Requests": ("pulls", "message")}.get(name, (name.lower(),))
+        until(lambda: look("document.documentElement.className") in kind)
+
+    tab("History")
+    check("history", lambda: until(lambda: "First <i>commit</i>" in words() and "Ada" in words() and "just now" in words()))
+    click("li:last-child a")
+    check("  a commit", lambda: until(lambda: "With a body." in words() and "first.txt" in words() and "hello" in words()))
+    tab("Files")
+    check("files", lambda: until(lambda: "src" in words() and "first.txt" in words()) and ("secret.env" not in words() or words()))
+    look("[...document.querySelectorAll('details')].forEach(x => x.open = true), 1")
+    write("src/deep/fresh.js", "1\n")
+    check("  a new one, with folders left open", lambda: until(lambda: "fresh.js new" in words()))
+    click('a[href$="total.js"]')
+    check("  one of them", lambda: until(lambda: "export const total" in words() and "hljs" in html()))
+
+    # A project can bring settings that name programs to run.
+    trap = os.path.join(HOME, "sprung")
+    write("trap.sh", f"#!/bin/sh\necho $0 $* >> {trap}\ncat\n", root=HOME)
+    os.chmod(os.path.join(HOME, "trap.sh"), 0o755)
+    for key in ("core.fsmonitor", "diff.external", "core.pager", "diff.trap.textconv", "diff.trap.command", "pager.diff", "gpg.program"):
+        git("config", key, os.path.join(HOME, "trap.sh"))
+    git("config", "log.showSignature", "true")
+    write(".gitattributes", "*.txt diff=trap\n")
+    write("first.txt", "sprung?\n")
+    subprocess.run(["rm", "-f", trap])
+    whir("diff", pane=shell)
+    check("runs nothing a project names", lambda: until(lambda: "sprung?" in words()) and (not os.path.exists(trap) or open(trap).read()))
+    os.symlink("/etc/passwd", os.path.join(folder, "sly.txt"))
+    check("nor follows a link out of it", lambda: until(lambda: "sly.txt" in words()) and ("root:" not in words() or "read it"))
+    os.remove(os.path.join(folder, "sly.txt"))
+    for key in ("core.fsmonitor", "diff.external", "core.pager", "diff.trap.textconv", "diff.trap.command", "pager.diff", "gpg.program", "log.showSignature"):
+        git("-c", "core.fsmonitor=false", "config", "--unset", key)
+    check("leaves no lock", lambda: not os.path.exists(os.path.join(folder, ".git", "index.lock")) or "locked")
+
+    # GitHub, by way of something that isn't.
+    def github(mode, **files):
+        for name, text in {"mode": mode, **files}.items():
+            with open(os.path.join(HOME, "gh", {"list": "list.json", "view": "view.json", "diff": "diff.patch"}.get(name, name)), "w") as file:
+                file.write(text if isinstance(text, str) else json.dumps(text))
+
+    github("out")
+    tab("Pull Requests")
+    check("signed out", lambda: until(lambda: "Set up GitHub access" in words() and "Authenticate" in words()))
+    github("out", list=[])
+    panes = lambda: set(re.findall(r"\bp\d+\b", whir("list")))
+    before = panes()
+    click("a.button")
+    check("  signing in, in a terminal", lambda: until(lambda: "No pull requests are open" in words(), 12))
+    check("    on GitHub, by its own gh", lambda: has(open(os.path.join(HOME, "gh", "asked")).read(), "auth login --hostname github.com --web"))
+    for extra in panes() - before:
+        whir("close", extra)
+    github("elsewhere")
+    tab("Pull Requests")
+    check("not on GitHub", lambda: until(lambda: "isn\u2019t on GitHub" in words()))
+    github("broken")
+    tab("Pull Requests")
+    check("offline", lambda: until(lambda: "didn\u2019t answer" in words() and "error connecting" in words()))
+    pull = {"number": 7, "title": "Fix <b>it</b>", "author": {"login": "bob"}, "headRefName": "fix", "baseRefName": "main", "isDraft": False, "reviewDecision": "APPROVED",
+            "statusCheckRollup": [{"name": "lint", "conclusion": "SUCCESS", "status": "COMPLETED"}, {"context": "build", "state": "FAILURE"}],
+            "updatedAt": "2026-12-01T00:00:00Z", "reviewRequests": [{"login": "ada"}], "url": "https://github.com/x/y/pull/7", "state": "OPEN",
+            "body": f"Some **words**\n\n<script>fetch('http://{site}/leak-pr')</script><img src=x onerror=fetch('http://{site}/leak-pr2')>\n\n![p](http://{site}/leak-pr3) [f](file:///etc/passwd) [w](whir-doc://act/login) [r](../z)"}
+    github("in", list=[pull, {**pull, "number": 8, "title": "Mine", "author": {"login": "ada"}, "reviewRequests": [], "statusCheckRollup": [], "reviewDecision": ""}], view=pull,
+           diff="diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-let a = 1\n+let a = 2\n")
+    VISITS.clear()
+    tab("Pull Requests")
+    check("pull requests", lambda: until(lambda: all(w in words() for w in ("Waiting for your review", "Fix <b>it</b>", "#7", "Approved", "Failing: build", "Yours", "Mine"))))
+    click('a[href$="pull/7"]')
+    check("  one of them, with its changes", lambda: until(lambda: all(w in words() for w in ("fix into main", "a.js", "let a = 2"))))
+    check("  whose words can't reach into Whir", lambda: same([look("[...document.querySelectorAll('.words a')].map(x => x.getAttribute('href')).join(' ')"), VISITS], [f"https://github.com/x/y/pull/x http://{site}/leak-pr3   https://github.com/x/y/z", []]))
+    check("  having only looked", lambda: True if {" ".join(x.split()[:2]) for x in open(os.path.join(HOME, "gh", "asked"))} <= {"api user", "pr list", "pr view", "pr diff", "auth status", "auth login"} else open(os.path.join(HOME, "gh", "asked")).read())
+    check("can't be typed in either", lambda: has(whir("send", pane, "hi", status=1), "is a project"))
+    whir("close", pane)
+
+    linked = os.path.join(HOME, "linked")
+    git("worktree", "add", "-q", linked, "side")
+    whir("send", shell, f"cd {linked}", "--enter")
+    whir("wait", shell)
+    write("x.txt", "in a worktree\n", root=linked)
+    pane = whir("diff", pane=shell)
+    check("a linked worktree", lambda: has(words(), "on side", "x.txt"))
+    git("add", "-A", cwd=linked)
+    git("commit", "-qm", "there", cwd=linked)
+    check("  notices its commits", lambda: until(lambda: "Everything is committed on side" in words()))
+    whir("close", pane)
+
+    # Out of sight it rests, and catches up when you come back.
+    write("y.txt", "", root=linked)
+    pane = whir("diff", pane=shell)
+    whir("focus", "p1")
+    write("y.txt", "while away\n", root=linked)
+    time.sleep(1.5)
+    check("rests while out of sight", lambda: "while away" not in words() or words())
+    whir("focus", shell)
+    check("  and catches up", lambda: until(lambda: "while away" in words()))
+    whir("close", pane)
+    whir("close", shell)
+    whir("focus", "p1")
 
 
 def documents(site):
@@ -462,6 +714,7 @@ def run(site):
     for each in [p for p in panes() if p != "p1"]:
         whir("close", each)
     documents(site)
+    projects(site)
     check("the last pane stays", lambda: has(whir("close", "p1", status=1), "quit Whir"))
     print("pictures:", HOME)
 

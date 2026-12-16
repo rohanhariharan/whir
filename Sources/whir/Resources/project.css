@@ -1,0 +1,88 @@
+article { max-width: 1000px; padding: 6px 16px 64px; font-size: 13.5px; line-height: 1.5; }
+h1 { margin: 10px 0 4px; font-size: 1.45em; }
+h1.path { font-size: 1em; font-weight: 400; margin-bottom: 12px; }
+h2 { margin: 22px 0 6px; font-size: 1em; }
+.note-line { margin: 6px 0 14px; color: var(--secondary); }
+.note-line strong { color: var(--ink); font-weight: 500; }
+.message { white-space: pre-wrap; margin: 0 0 18px; }
+.words { margin: 4px 0 22px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.words > :is(h1, h2, h3) { font-size: 1.1em; margin: 1.2em 0 0.4em; }
+
+.folder { color: var(--tertiary); }
+.state { margin-left: 9px; color: var(--secondary); font-size: 0.92em; }
+.state.new, .good { color: var(--green); }
+.state.deleted, .state.conflict, .bad { color: var(--red); }
+.state.changed, .busy { color: var(--yellow); }
+
+ul.jump { margin: 0 0 18px; padding: 0; list-style: none; }
+ul.jump li { margin: 0; padding: 1.5px 0; overflow-wrap: anywhere; }
+ul.jump a { color: inherit; text-decoration: none; }
+ul.jump a:hover { text-decoration: underline; }
+strong { font-weight: 500; }
+
+/* ------------------------------------------------------------- changes */
+
+.file { margin: 0 0 14px; border-radius: 9px; background: color-mix(in srgb, var(--raised) 40%, var(--pane)); }
+.file > summary {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: var(--raised);
+  overflow-wrap: anywhere;
+  cursor: default;
+}
+.file[open] > summary { border-radius: 9px 9px 0 0; }
+.file > .note-line { margin: 0; padding: 10px 14px; }
+summary::marker { color: var(--tertiary); }
+
+.code { padding: 6px 0; font: 12px/1.55 ui-monospace, Menlo, monospace; tab-size: 4; }
+.line { position: relative; padding: 0 12px 0 58px; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Not text, so copying takes only the code. */
+.line::before {
+  content: attr(data-n);
+  position: absolute;
+  left: 0;
+  width: 48px;
+  text-align: right;
+  white-space: pre;
+  color: var(--tertiary);
+}
+.gap { height: 1px; margin: 9px 0; background: var(--line); }
+.add { background: color-mix(in srgb, var(--green) 14%, transparent); }
+.del { background: color-mix(in srgb, var(--red) 14%, transparent); }
+.add::before { color: var(--green); }
+.del::before { color: var(--red); }
+.line mark { color: inherit; }
+.add mark { background: color-mix(in srgb, var(--green) 34%, transparent); }
+.del mark { background: color-mix(in srgb, var(--red) 34%, transparent); }
+html.file .code { margin: 0 -16px; }
+
+/* --------------------------------------------------------------- lists */
+
+ul.rows { margin: 0; padding: 0; list-style: none; }
+ul.rows li { margin: 0; padding: 9px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+ul.rows li:last-child { border-bottom: 0; }
+ul.rows a { color: inherit; text-decoration: none; font-weight: 500; }
+ul.rows a:hover { text-decoration: underline; }
+.about { color: var(--secondary); font-size: 0.93em; }
+.about code { padding: 0; background: none; }
+
+.tree ul { margin: 0; padding: 0 0 0 16px; list-style: none; }
+.tree > ul { padding: 0; }
+.tree :is(li, details) { margin: 0; }
+.tree summary, .tree li > a { display: inline-block; padding: 2px 0; color: inherit; font-weight: 400; text-decoration: none; cursor: default; }
+.tree summary { display: list-item; }
+.tree li > a { padding-left: 15px; }
+.tree li > a:hover { text-decoration: underline; }
+.tree .touched { color: var(--yellow); }
+
+/* ----------------------------------------------------- nothing to show */
+
+.center { display: grid; justify-items: center; align-content: center; min-height: calc(100vh - 140px); text-align: center; }
+.center svg { width: 46px; height: 46px; fill: var(--ink); margin-bottom: 14px; }
+.center h1 { margin: 0 0 6px; font-size: 1.3em; }
+.center p { max-width: 340px; margin: 0; color: var(--secondary); text-wrap: balance; white-space: pre-wrap; }
+.button { margin-top: 18px; padding: 8px 18px 9px; border-radius: 9px; background: var(--ink); color: var(--pane); font-weight: 500; text-decoration: none; }
+.button:hover { opacity: 0.85; }

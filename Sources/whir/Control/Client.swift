@@ -93,6 +93,8 @@ enum Client {
             --pane p1  --cwd folder  --focus
       open <file.md>                        show a Markdown file, kept up to date; prints the pane
             --right|--down  --pane p1  --focus
+      diff [branch or commit]               show what has changed, kept up to date; prints the pane
+            --right|--down  --pane p1  --focus
       new [-- command]                      open a session in the background
             --workspace name  --new-workspace name  --cwd folder  --focus
       send <pane> <text|-> [--enter]        type text; - reads it from a pipe

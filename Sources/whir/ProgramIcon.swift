@@ -25,6 +25,7 @@ enum ProgramIcon {
             return symbolImage("terminal", size: size, color: color)
         }
 
+        if program == "project" { return symbolImage("arrow.triangle.branch", size: size, color: color) }
         if program == "document" { return symbolImage("doc.text", size: size, color: color) }
         if program == "browser" { return symbolImage("globe", size: size, color: color) }
         if let custom = userIcon(for: program) { return custom }

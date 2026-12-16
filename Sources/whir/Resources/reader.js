@@ -18,6 +18,9 @@
   ])
 
   let base = "", article, keys = []
+  /** The text came from the web, so it may not point at files here. */
+  let isRemote = false
+  const kinds = () => isRemote ? ["http:", "https:", "mailto:"] : ["http:", "https:", "mailto:", "file:", "whir-doc:"]
 
   const resolve = (address) => {
     address = address.trim()
@@ -69,7 +72,7 @@
     const address = element.getAttribute("href")
     if (address === null) return
     const url = resolve(address)
-    if (url && ["http:", "https:", "mailto:", "file:", "whir-doc:"].includes(url.protocol)) element.href = local(url).href
+    if (url && kinds().includes(url.protocol)) element.href = local(url).href
     else element.removeAttribute("href")
   }
 
@@ -79,7 +82,7 @@
     const address = image.getAttribute("src") ?? ""
     const url = resolve(address)
     if (url?.protocol === "data:" && /^data:image\//i.test(address.trim())) return image
-    if (url && ["file:", "whir-doc:"].includes(url.protocol)) { image.src = local(url).href; return image }
+    if (url && !isRemote && ["file:", "whir-doc:"].includes(url.protocol)) { image.src = local(url).href; return image }
     const words = image.alt || (url ? decodeURI(url.pathname.split("/").pop() || url.host) : "picture")
     if (!url || !["http:", "https:"].includes(url.protocol)) return document.createTextNode(words)
     const instead = document.createElement("a")
@@ -189,6 +192,12 @@
       nameHeadings()
       if (anchor) scrollBy({ top: anchor.getBoundingClientRect().top - before, behavior: "instant" })
       else if (!isUpdate) scrollTo({ top: 0, behavior: "instant" })
+    },
+    /** Markdown from the web, as elements to put somewhere else. */
+    remote(text, address) {
+      base = address
+      isRemote = true
+      try { return blocks(text).map(dress) } finally { isRemote = false }
     },
     go(fragment) {
       const target = document.getElementById(fragment) ?? document.getElementById(fragment.toLowerCase())

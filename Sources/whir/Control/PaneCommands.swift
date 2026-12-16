@@ -7,6 +7,7 @@ extension CommandRunner {
         case "list": return try list(&arguments, call)
         case "split", "panel": return try split(&arguments, call)
         case "open": return try await open(&arguments, call)
+        case "diff": return try await diff(&arguments, call)
         case "new": return try new(&arguments, call)
         case "tab", "workspace", "sidebar", "settings": return try window(name, &arguments)
         case "send": return try await send(&arguments, call)
@@ -28,6 +29,7 @@ extension CommandRunner {
             if let failure = browser.failure { return ("failed", failure.components(separatedBy: "\n")[0]) }
             return (browser.web.isLoading ? "loading" : "idle", "")
         }
+        if let project = panel.project { return project.problem.map { ("failed", $0) } ?? ("idle", "") }
         if let reader = panel.reader { return reader.problem.map { ("failed", $0) } ?? ("idle", "") }
         guard let terminal = panel.terminal else { return ("idle", "") }
         if let activity = terminal.activity {
@@ -69,6 +71,8 @@ extension CommandRunner {
                     if let browser = panel.browser {
                         words += ["browser", browser.address.isEmpty ? "(empty)" : browser.address]
                         if browser.failure == nil, !browser.address.isEmpty { words.append(browser.title) }
+                    } else if let project = panel.project {
+                        words += ["project", ((project.repository?.root ?? project.folder) as NSString).abbreviatingWithTildeInPath]
                     } else if let reader = panel.reader {
                         words += ["document", (reader.file.path as NSString).abbreviatingWithTildeInPath]
                     } else {
@@ -170,6 +174,28 @@ extension CommandRunner {
         return Reply(text: fresh.id, json: ["pane": fresh.id, "file": file.path])
     }
 
+    /// Show the person what has changed. The caller can ask git.
+    private func diff(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
+        let target = try arguments.option("--pane").map(place) ?? here(call)
+        let focus = arguments.flag("--focus")
+        let side: SplitNodeView.Axis? = arguments.flag("--down") ? .vertical : arguments.flag("--right") ? .horizontal : nil
+        let base = arguments.next()
+        try arguments.finish()
+        if let base, base.hasPrefix("-") { throw CommandError("didn't understand '\(base)'; see `whir help`", status: .usage) }
+
+        // Checked first, so a mistake doesn't leave a pane behind.
+        let folder = target.panel.content.workingDirectory ?? call.request.directory
+        let repository = try await Repository.find(in: folder)
+        if let base, await repository.commit(base) == nil { throw CommandError("there is no branch or commit called \(base)") }
+        guard let fresh = target.session.openProject(beside: target.panel, axis: side, changesSince: .some(base), focus: false), let project = fresh.project else {
+            throw CommandError("could not open it beside \(target.panel.id)")
+        }
+        if focus { tabs.reveal(fresh, in: target.session) }
+        try await poll(every: 0.05, timeout: 30, call) { project.isSettled ? () : nil }
+        if let problem = project.problem { throw CommandError("\(fresh.id): \(problem)") }
+        return Reply(text: fresh.id, json: ["pane": fresh.id, "project": repository.root])
+    }
+
     private func new(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
         let here = try here(call)
         let directory = try directory(&arguments, call) ?? here.panel.content.workingDirectory
@@ -269,6 +295,7 @@ extension CommandRunner {
         let all = arguments.flag("--all")
         try arguments.finish()
         if let reader = panel.reader { throw CommandError("\(id) is a document; read the file itself: \(reader.file.path)") }
+        if panel.project != nil { throw CommandError("\(id) is a project; use git itself to see what it shows") }
         guard let terminal = panel.terminal else {
             throw CommandError("\(id) is a browser; use `whir browser snapshot \(id)` or `whir browser text \(id)`")
         }
@@ -292,7 +319,9 @@ extension CommandRunner {
             throw CommandError("wait for one thing at a time: --text, --quiet or --exit", status: .usage)
         }
         let panel = try place(id).panel
-        guard panel.reader == nil || exit else { throw CommandError("\(id) is a document; there is nothing to wait for") }
+        guard panel.reader == nil && panel.project == nil || exit else {
+            throw CommandError("\(id) is a \(panel.kind); there is nothing to wait for")
+        }
         guard panel.browser == nil || exit else {
             throw CommandError("\(id) is a browser; use `whir browser wait \(id)`")
         }
@@ -340,7 +369,7 @@ extension CommandRunner {
         try arguments.finish()
         let image: NSImage?
         if let browser = place.panel.browser { image = try await browser.picture() }
-        else if let reader = place.panel.reader { image = try await reader.picture() }
+        else if let page = place.panel.reader?.page ?? place.panel.project?.page { image = try await page.picture() }
         else { image = place.panel.terminal?.snapshotImage() }
         let url = file.map(call.url) ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("whir-\(place.panel.id)-\(Int(Date().timeIntervalSince1970)).png")

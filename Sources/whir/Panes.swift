@@ -9,8 +9,11 @@ final class PanelView: NSView {
     var terminal: TerminalView? { content as? TerminalView }
     var browser: BrowserView? { content as? BrowserView }
     var reader: ReaderView? { content as? ReaderView }
+    var project: ProjectView? { content as? ProjectView }
     /// What it is, for commands and for saying what can't be done with it.
-    var kind: String { browser != nil ? "browser" : reader != nil ? "document" : "terminal" }
+    var kind: String {
+        browser != nil ? "browser" : reader != nil ? "document" : project != nil ? "project" : "terminal"
+    }
     private var findBar: FindBar?
     weak var split: SplitNodeView?
 

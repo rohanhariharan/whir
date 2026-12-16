@@ -104,9 +104,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let path = URL(fileURLWithPath: words[1], relativeTo: URL(fileURLWithPath: request.directory, isDirectory: true)).path
             await capture(to: path)
             return path
+        case "develop-tab":
+            guard words.count == 3, let tab = ProjectView.Tab(rawValue: words[2]), let project = tabs.find(pane: words[1])?.panel.project
+            else { throw CommandError("which project, and which tab") }
+            project.choose(tab)
+            return ""
         case "document":
-            guard words.count == 3, let reader = tabs.find(pane: words[1])?.panel.reader else { throw CommandError("which document, and what to run") }
-            return try await reader.inspect(words[2])
+            guard words.count == 3, let panel = tabs.find(pane: words[1])?.panel, let page = panel.reader?.page ?? panel.project?.page
+            else { throw CommandError("which document, and what to run") }
+            return try await page.inspect(words[2])
         case "frames": return "content=\(window.contentView!.bounds)\nhost=\(tabs.bounds)\n" + tabs.dumpFrames
         case "vt": return tabs.current?.focused?.terminal?.diagnostics ?? "no terminal"
         default: return nil
@@ -132,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let session = tabs.current else { return }
         session.split(axis: .horizontal, content: BrowserView(url: nil, directory: session.focused?.content.workingDirectory))
     }
+    @objc private func showProject(_ sender: Any?) { tabs.openProject() }
     @objc private func openDocument(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = ReaderView.extensions.compactMap { UTType(filenameExtension: $0) }
@@ -147,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func browserBack(_ sender: Any?) {
         tabs.current?.focused?.browser?.goBack(sender)
         tabs.current?.focused?.reader?.goBack()
+        tabs.current?.focused?.project?.goBack()
     }
     @objc private func browserForward(_ sender: Any?) {
         tabs.current?.focused?.browser?.goForward(sender)
@@ -182,8 +190,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 pictures.append((terminal, image, NSSize(width: image.size.width / scale, height: image.size.height / scale)))
             } else if let browser = panel.browser, let image = try? await browser.picture() {
                 pictures.append((browser.web, image, image.size))
-            } else if let reader = panel.reader, let image = try? await reader.picture() {
-                pictures.append((reader.web, image, image.size))
+            } else if let page = panel.reader?.page ?? panel.project?.page, let image = try? await page.picture() {
+                pictures.append((page.web, image, image.size))
             }
         }
 
@@ -256,6 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let paneMenu = NSMenu(title: "Pane")
         add(paneMenu, "Split Right", #selector(splitRight(_:)), "d")
         add(paneMenu, "Split Down", #selector(splitDown(_:)), "D")
+        add(paneMenu, "Show Project", #selector(showProject(_:)), "g", [.command, .option])
         add(paneMenu, "Open Browser", #selector(openBrowser(_:)), "b", [.command, .shift])
         paneMenu.addItem(.separator())
         add(paneMenu, "Close Pane", #selector(closePanel(_:)), "w")
@@ -315,6 +324,7 @@ extension AppDelegate: NSMenuItemValidation {
         switch item.action {
         case #selector(browserAddress(_:)), #selector(browserReload(_:)): return browser != nil
         case #selector(browserBack(_:)): return browser?.web.canGoBack == true || reader?.canGoBack == true
+            || tabs.current?.focused?.project?.canGoBack == true
         case #selector(browserForward(_:)): return browser?.web.canGoForward == true || reader?.canGoForward == true
         default: return true
         }

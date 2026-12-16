@@ -115,6 +115,8 @@ final class TabHost: NSView {
             self.refresh()
         }
 
+        sidebar.onOpenProject = { [weak self] in self?.openProject() }
+
         loadBookmarks()
         sidebar.bookmarks = bookmarks
         sidebar.onAddBookmark = { [weak self] command in
@@ -221,6 +223,11 @@ final class TabHost: NSView {
             refresh()
         }
         return session
+    }
+
+    func openProject() {
+        guard let session = current, let panel = session.focused else { return }
+        session.openProject(beside: panel)
     }
 
     func addWorkspace() {
@@ -457,6 +464,10 @@ final class TabHost: NSView {
     ) -> (title: String, folder: String, path: String, program: String?) {
         let panel = session.focused ?? session.allPanels().first
         if let browser = panel?.browser { return (browser.title, "", browser.address, "browser") }
+        if let project = panel?.project {
+            let path = project.repository?.root ?? project.folder
+            return (project.title, "", (path as NSString).abbreviatingWithTildeInPath, "project")
+        }
         if let reader = panel?.reader {
             return (reader.title, "", (reader.file.path as NSString).abbreviatingWithTildeInPath, "document")
         }

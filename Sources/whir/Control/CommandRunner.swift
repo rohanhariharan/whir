@@ -84,9 +84,9 @@ final class CommandRunner {
 
     func terminal(_ id: String) throws -> TerminalView {
         guard let terminal = try place(id).panel.terminal else {
-            throw try place(id).panel.reader == nil
-                ? CommandError("\(id) is a browser; use `whir browser` with it")
-                : CommandError("\(id) is a document, which can't be typed in")
+            let kind = try place(id).panel.kind
+            throw kind == "browser" ? CommandError("\(id) is a browser; use `whir browser` with it")
+                : CommandError("\(id) is a \(kind), which can't be typed in")
         }
         return terminal
     }
