@@ -3,7 +3,8 @@ import AppKit
 /// A panel is the only thing that ever holds a terminal: one shell, one
 /// rounded surface. Splits make more of them; there is no bare-terminal case.
 final class PanelView: NSView {
-    let terminal = TerminalView(frame: .zero)
+    let terminal: TerminalView
+    private var findBar: FindBar?
     weak var split: SplitNodeView?
     let id = UUID()
 
@@ -11,8 +12,9 @@ final class PanelView: NSView {
         didSet { updateEdge() }
     }
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    init(directory: String?) {
+        terminal = TerminalView(directory: directory)
+        super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 10
         layer?.masksToBounds = true
@@ -48,6 +50,47 @@ final class PanelView: NSView {
         let marked = isFocused && isOneOfSeveral
         layer?.borderWidth = marked ? 1 : 0
         layer?.borderColor = marked ? Theme.current.focusRing.cgColor : nil
+    }
+
+    // MARK: - Find
+
+    func showFind() {
+        if let findBar { return findBar.focus() }
+        let bar = FindBar(frame: .zero)
+        bar.onChange = { [weak self] in self?.terminal.look(for: $0) }
+        bar.onOlder = { [weak self] in self?.terminal.selectMatch(older: true) }
+        bar.onNewer = { [weak self] in self?.terminal.selectMatch(older: false) }
+        bar.onClose = { [weak self] in self?.hideFind() }
+        terminal.onSearch = { [weak bar] in bar?.show(current: $0, total: $1) }
+        addSubview(bar)
+        findBar = bar
+        placeFind()
+        bar.focus()
+    }
+
+    func findNext(older: Bool) {
+        if findBar == nil { showFind() } else { terminal.selectMatch(older: older) }
+    }
+
+    private func hideFind() {
+        findBar?.removeFromSuperview()
+        findBar = nil
+        terminal.onSearch = nil
+        terminal.endSearch()
+        window?.makeFirstResponder(terminal)
+    }
+
+    private func placeFind() {
+        let width = min(FindBar.size.width, bounds.width - 16)
+        findBar?.frame = NSRect(
+            x: bounds.width - width - 8, y: bounds.height - FindBar.size.height - 8,
+            width: width, height: FindBar.size.height
+        )
+    }
+
+    override func layout() {
+        super.layout()
+        placeFind()
     }
 
     var windowPoint: NSPoint {
@@ -89,6 +132,8 @@ final class SplitNodeView: NSView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override var isFlipped: Bool { true }
+    /// Dragging the gutter resizes the panes, not the window's position.
+    override var mouseDownCanMoveWindow: Bool { false }
 
     var dividerRect: NSRect {
         let g = gutter

@@ -49,6 +49,10 @@ struct Theme {
     var tertiary: NSColor { pick(0x7c7c83, 0x77756e) }
     var cursor: NSColor { pick(0x6aa8ff, 0x2f6bb0) }
 
+    var selection: NSColor { pick(0x34507d, 0xbfd5f3) }
+    var match: NSColor { pick(0x5b4a1e, 0xf7e4ae) }
+    var currentMatch: NSColor { pick(0xf0b34f, 0xf2b23c) }
+
     /// Agent states. Each also has its own shape, so colour is never the only
     /// thing telling them apart.
     var waiting: NSColor { pick(0xf0b34f, 0xa86400) }

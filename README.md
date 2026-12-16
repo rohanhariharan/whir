@@ -1,8 +1,8 @@
 # whir
 
 A terminal multiplexer for agents. AppKit shell, **Metal** surface, tabs,
-panels, a control socket, and a bundled Nerd Font. No daemon yet, and the VT is
-still ours rather than libghostty's (see below).
+panels, a control socket, a bundled Nerd Font, and libghostty for the terminal
+itself. No daemon yet.
 
 ```sh
 swift run            # build and launch
@@ -16,6 +16,9 @@ panel, and a split makes two out of one — the new half opens from the seam,
 which is why the gutter animates from 0 while the halves pull apart. Terminals
 keep their grid until the panes stop moving, so the shell sees one resize.
 
+A split or a new session starts in the folder you are in. A new workspace starts
+at home.
+
 A panel closes when its shell exits, wherever it is. The last one closes the
 window.
 
@@ -26,6 +29,33 @@ window.
 | `⌘W` | close the focused panel (the last one closes the window) |
 | `⌘⌥←↑→↓` | move focus |
 | drag the gutter | resize a split |
+
+## Text
+
+| to | do |
+|---|---|
+| select | drag, double click for a word, triple click for a line |
+| select a block | `⌥` drag |
+| extend a selection | `⇧` click |
+| select when a program has the mouse | hold `⇧` |
+| copy, paste, select all | `⌘C`, `⌘V`, `⌘A` |
+| scroll | the wheel, `⇧Page Up` and `⇧Page Down`, `⌘Home` and `⌘End` |
+| find | `⌘F`, then `Return` for older and `⇧Return` for newer |
+| open a link | `⌘` click |
+
+Lines the terminal wrapped are copied as one. Files paste and drop as paths
+quoted for the shell.
+
+Text that could run by itself asks first: line breaks when the program has no
+bracketed paste, or the code that ends a bracketed paste early. Links open only
+if they are `http`, `https` or `mailto`; a `file` link is shown in Finder, never
+opened.
+
+History is kept up to about 32 MB per terminal.
+
+Typing goes through the Mac's text input, so dead keys, input methods and the
+emoji picker work. `⌥` types accents and symbols unless Settings → Keyboard
+makes it Meta. Holding a key repeats it.
 
 ## Chrome
 
@@ -124,36 +154,29 @@ it as a binary target.
   device attributes and mode queries back to the pty. `printf '\033[6n'`
   now answers `CSI 3;1 R` instead of silence.
 
-Still to wire: mouse reporting (`ghostty_mouse_*`), selection, and scrolling
-back through the scrollback — the render state is there, the input side is not.
+- **Selection, search and paste**: `ghostty_selection_gesture_*`,
+  `ghostty_search_*` and `ghostty_terminal_paste`. Whir supplies events, colours
+  and the question before a risky paste.
 
 ## Shape
 
 ```
-AppDelegate          window, menu, control socket
-  Workspace          the split tree; always >= 1 panel
-    SplitNodeView    two children + a draggable gutter, ratio-driven
-      PanelView      rounded surface, one terminal
-        TerminalView the surface: draws a Screen with AppKit text
-          Screen     grid + cursor + pen
-          VTParser   ECMA-48 subset → Screen
-          TerminalSession  forkpty, read loop, winsize
+AppDelegate            window, menu, control socket
+  TabHost              workspaces, sessions, the sidebar
+    Session            the split tree; always >= 1 panel
+      SplitNodeView    two children + a draggable gutter, ratio-driven
+        PanelView      rounded surface, one terminal, the find bar
+          TerminalView     keyboard, pointer, links, clipboard
+            GhosttyVT        libghostty-vt
+            MetalSurface     draws the grid
+            TerminalSession  forkpty, read and write, winsize
 ```
 
 Ratios, not frames: resizing a window is a re-layout, dragging a gutter is one
 number, and the tree is already the shape the daemon will ship over the wire.
 
-## What the VT covers
+## Not yet
 
-SGR (16 / 256 / truecolor, bold, underline, inverse), cursor movement and
-addressing, erase in line/display, insert/delete characters, scroll,
-alternate screen, cursor visibility, UTF-8 with wide cells.
-
-Not yet: scroll regions, mouse reporting, bracketed paste, OSC 8 links,
-combining marks, ligatures, kitty graphics.
-
-## Next
-
-- scrollback and selection
+- programs reading or writing the clipboard (OSC 52)
+- kitty graphics, ligatures
 - `whird`: the daemon, so a session outlives the window
-- `MetalSurface`: glyph atlas, instanced quads, damage-driven redraw

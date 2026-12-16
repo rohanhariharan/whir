@@ -37,6 +37,8 @@ final class GlyphAtlas {
         var bold: Bool
         var italic: Bool
         var wide: Bool
+        /// Set when the cell holds more than `scalar` alone.
+        var cluster: String?
     }
 
     init?(device: MTLDevice, font: NSFont, boldFont: NSFont, cellW: CGFloat, cellH: CGFloat, scale: CGFloat) {
@@ -153,8 +155,10 @@ final class GlyphAtlas {
     /// UV rect for a character, rasterising it on first sight. The slot is one
     /// pixel larger than the cell on each side so linear sampling never clips an
     /// edge.
-    func uv(for scalar: Unicode.Scalar, bold: Bool, italic: Bool, wide: Bool) -> SIMD4<Float> {
-        let key = Key(scalar: scalar.value, bold: bold, italic: italic, wide: wide)
+    func uv(
+        for scalar: Unicode.Scalar, bold: Bool, italic: Bool, wide: Bool, cluster: String? = nil
+    ) -> SIMD4<Float> {
+        let key = Key(scalar: scalar.value, bold: bold, italic: italic, wide: wide, cluster: cluster)
         if let cached = cache[key] { return cached }
 
         let slotW = (wide ? cellW * 2 : cellW) + 2
@@ -184,7 +188,13 @@ final class GlyphAtlas {
         context.setFillColor(gray: 1, alpha: 1)
         // From here the origin is the cell's bottom-left corner.
         context.translateBy(x: slot.minX + 1, y: slot.minY + 1)
-        draw(scalar, font: bold ? self.bold : regular, italic: italic, width: CGFloat(slotW - 2))
+        // Drawing a line of text leaves the pen at its end, and saving the state
+        // doesn't cover the pen: the next glyph would land outside its slot.
+        context.textMatrix = .identity
+        context.textPosition = .zero
+        let font = bold ? self.bold : regular
+        if let cluster { draw(cluster, font: font, italic: italic, width: CGFloat(slotW - 2)) }
+        else { draw(scalar, font: font, italic: italic, width: CGFloat(slotW - 2)) }
         context.restoreGState()
         upload(x: x, y: y, width: slotW, height: slotH)
 
@@ -198,6 +208,25 @@ final class GlyphAtlas {
         nextX += slotW
         rowHeight = max(rowHeight, slotH)
         return rect
+    }
+
+    /// A letter with its accents, or any other text that only makes sense drawn
+    /// together. Core Text knows how to place the parts.
+    private func draw(_ cluster: String, font: CTFont, italic: Bool, width: CGFloat) {
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: cluster, attributes: [
+            .init(kCTFontAttributeName as String): font,
+            .init(kCTForegroundColorFromContextAttributeName as String): true,
+        ]))
+        let natural = ascent + descent
+        let advance = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        let fit = advance > width ? width / advance : 1
+        context.translateBy(
+            x: (width - advance * fit) / 2, y: ((CGFloat(cellH) - natural) / 2 + descent).rounded()
+        )
+        context.scaleBy(x: fit, y: fit)
+        if italic { context.concatenate(Self.slant) }
+        context.textPosition = .zero
+        CTLineDraw(line, context)
     }
 
     private func draw(_ scalar: Unicode.Scalar, font: CTFont, italic: Bool, width: CGFloat) {
@@ -402,6 +431,11 @@ final class MetalSurface {
         let ink = theme.ink.simd
         let pane = theme.pane.simd
         let accent = theme.cursor.simd
+        let selection = theme.selection.simd
+        let match = theme.match.simd
+        let currentMatch = theme.currentMatch.simd
+        let onCurrentMatch = Palette.hex(0x1c1c1e).simd
+        let plainInk = ink
 
         for row in 0..<snapshot.rows {
             let y = padY + CGFloat(row) * cellH
@@ -420,17 +454,31 @@ final class MetalSurface {
                     ? Self.readable(ink, or: pane, on: cell.bg)
                     : ink
 
-                if cell.inverse {
+                // A selection or a match covers the program's own colours, so
+                // the text on it is readable whatever they were.
+                var highlight: (fill: SIMD4<Float>, text: SIMD4<Float>)?
+                switch cell.match {
+                case .current: highlight = (currentMatch, onCurrentMatch)
+                case .other: highlight = (match, plainInk)
+                case .none: break
+                }
+                if cell.selected { highlight = (selection, plainInk) }
+
+                if let highlight {
+                    instance(x, y, width, cellH, white, highlight.fill)
+                } else if cell.inverse {
                     instance(x, y, width, cellH, white, hasForeground ? cell.fg : ink)
                 } else if hasBackground {
                     instance(x, y, width, cellH, white, cell.bg)
                 }
 
+                let textColor = highlight?.text ?? (cell.inverse
+                    ? (hasBackground ? cell.bg : pane)
+                    : (hasForeground ? cell.fg : ink))
+
                 if cell.codepoint > 32 {
-                    var color = cell.inverse
-                        ? (hasBackground ? cell.bg : pane)
-                        : (hasForeground ? cell.fg : ink)
-                    if cell.faint { color.w *= theme.isDark ? 0.6 : 0.72 }
+                    var color = textColor
+                    if cell.faint, highlight == nil { color.w *= theme.isDark ? 0.6 : 0.72 }
 
                     // Block elements are geometry, not letterforms. Fonts draw
                     // them a hairline short of the advance, which leaves a seam
@@ -442,16 +490,16 @@ final class MetalSurface {
                     }
 
                     if let scalar = Unicode.Scalar(cell.codepoint) {
-                        let uv = atlas.uv(for: scalar, bold: cell.bold, italic: cell.italic, wide: cell.wide)
+                        let uv = atlas.uv(
+                            for: scalar, bold: cell.bold, italic: cell.italic, wide: cell.wide,
+                            cluster: snapshot.cluster(column, row)
+                        )
                         instance(x - 1, y - 1, width + 2, cellH + 2, uv, color)
                     }
                 }
 
                 if cell.underline {
-                    let color = cell.inverse
-                        ? (hasBackground ? cell.bg : pane)
-                        : (hasForeground ? cell.fg : ink)
-                    instance(x, y + cellH - 2 * scale, width, max(1, scale.rounded()), white, color)
+                    instance(x, y + cellH - 2 * scale, width, max(1, scale.rounded()), white, textColor)
                 }
             }
         }
@@ -468,7 +516,10 @@ final class MetalSurface {
             case .block:
                 instance(x, y, width, cellH, white, accent)
                 if cell.codepoint > 32, let scalar = Unicode.Scalar(cell.codepoint) {
-                    let uv = atlas.uv(for: scalar, bold: cell.bold, italic: cell.italic, wide: cell.wide)
+                    let uv = atlas.uv(
+                        for: scalar, bold: cell.bold, italic: cell.italic, wide: cell.wide,
+                        cluster: snapshot.cluster(snapshot.cursorX, snapshot.cursorY)
+                    )
                     instance(x - 1, y - 1, width + 2, cellH + 2, uv, pane)
                 }
             case .bar:

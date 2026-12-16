@@ -9,6 +9,7 @@ final class TerminalSession {
     /// The shell we started, for the tab title when nothing else is running.
     private(set) var shellName = "shell"
     private let queue = DispatchQueue(label: "dev.ptype.whir.pty")
+    private let writes = DispatchQueue(label: "dev.ptype.whir.pty.write")
     private var running = false
 
     /// Called on the main queue with a chunk of output.
@@ -17,7 +18,7 @@ final class TerminalSession {
     /// process is already reaped by then. Not called after `terminate()`.
     var onExit: ((_ status: Int32, _ uptime: TimeInterval) -> Void)?
 
-    func start(cols: Int, rows: Int) {
+    func start(cols: Int, rows: Int, directory: String? = nil) {
         var window = winsize(
             ws_row: UInt16(max(1, rows)),
             ws_col: UInt16(max(1, cols)),
@@ -26,36 +27,51 @@ final class TerminalSession {
         )
         var fd: Int32 = -1
 
-        let child = forkpty(&fd, nil, nil, &window)
-        if child == 0 {
-            // Child: become the user's shell.
-            // A new terminal is a new session: markers from whatever process
-            // launched the app must not make the shell think it is inside one.
-            for marker in [
-                "OPENCODE", "OPENCODE_TERMINAL", "OPENCODE_SESSION_ID",
-                "AI_AGENT", "AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
-                "CURSOR_TRACE_ID", "REX_AGENT",
-            ] {
-                unsetenv(marker)
-            }
+        // A new terminal is a new session: markers from whatever process
+        // launched the app must not make the shell think it is inside one.
+        var environment = ProcessInfo.processInfo.environment
+        for marker in [
+            "OPENCODE", "OPENCODE_TERMINAL", "OPENCODE_SESSION_ID",
+            "AI_AGENT", "AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
+            "CURSOR_TRACE_ID", "REX_AGENT",
+        ] {
+            environment[marker] = nil
+        }
+        environment["TERM"] = "xterm-256color"
+        environment["COLORTERM"] = "truecolor"
+        environment["TERM_PROGRAM"] = "whir"
 
-            setenv("TERM", "xterm-256color", 1)
-            setenv("COLORTERM", "truecolor", 1)
-            setenv("TERM_PROGRAM", "whir", 1)
-            if let home = ProcessInfo.processInfo.environment["HOME"] {
-                _ = chdir(home)
+        let path = environment["SHELL"] ?? "/bin/zsh"
+        let home = environment["HOME"] ?? NSHomeDirectory()
+        environment["PWD"] = nil
+
+        // Everything the child needs is made ready here. Between fork and exec
+        // only this thread exists, so anything that allocates can deadlock on a
+        // lock another thread was holding.
+        let shell = strdup(path)
+        let folders = [directory, home].compactMap { $0 }.map { strdup($0) }
+        var arguments: [UnsafeMutablePointer<CChar>?] = [strdup(path), strdup("-l"), nil]
+        var variables: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { for string in [shell] + folders + arguments + variables { free(string) } }
+
+        let child = folders.withUnsafeBufferPointer { folders in
+            arguments.withUnsafeMutableBufferPointer { arguments in
+                variables.withUnsafeMutableBufferPointer { variables -> pid_t in
+                    let child = forkpty(&fd, nil, nil, &window)
+                    if child == 0 {
+                        // The folder may have been deleted since; home is next.
+                        var index = 0
+                        while index < folders.count, chdir(folders[index]!) != 0 { index += 1 }
+                        execve(shell!, arguments.baseAddress!, variables.baseAddress!)
+                        _exit(1)
+                    }
+                    return child
+                }
             }
-            let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
-            let argv0 = strdup(shell)
-            let argv1 = strdup("-l")
-            var args: [UnsafeMutablePointer<CChar>?] = [argv0, argv1, nil]
-            execvp(shell, &args)
-            _exit(1)
         }
 
         guard child > 0 else { return }
         pid = child
-        let path = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         shellName = (path as NSString).lastPathComponent
         master = fd
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
@@ -92,8 +108,11 @@ final class TerminalSession {
 
     private func closeMaster() {
         guard master >= 0 else { return }
-        close(master)
+        let fd = master
         master = -1
+        // Behind any write still under way, so a number the system has handed
+        // out again never receives it.
+        writes.async { close(fd) }
     }
 
     private func readLoop() {
@@ -116,15 +135,19 @@ final class TerminalSession {
         }
     }
 
+    /// Writing waits when the program is slow to read, so a long paste must not
+    /// hold up the app. One queue keeps everything in the order it was typed.
     func write(_ bytes: [UInt8]) {
         guard master >= 0, !bytes.isEmpty else { return }
-        var offset = 0
-        while offset < bytes.count {
-            let n = bytes.withUnsafeBytes { raw -> Int in
-                guard let base = raw.baseAddress else { return -1 }
-                return Darwin.write(master, base.advanced(by: offset), bytes.count - offset)
+        let fd = master
+        writes.async {
+            var offset = 0
+            while offset < bytes.count {
+                let n = bytes.withUnsafeBytes { raw in
+                    Darwin.write(fd, raw.baseAddress!.advanced(by: offset), bytes.count - offset)
+                }
+                if n > 0 { offset += n } else if n < 0 && errno == EINTR { continue } else { break }
             }
-            if n > 0 { offset += n } else if n < 0 && errno == EINTR { continue } else { break }
         }
     }
 

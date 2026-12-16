@@ -169,6 +169,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let front = NSApp.keyWindow, front !== window { front.performClose(sender) }
         else { tabs.current?.close() }
     }
+    @objc private func find(_ sender: Any?) { tabs.current?.focused?.showFind() }
+    @objc private func findOlder(_ sender: Any?) { tabs.current?.focused?.findNext(older: true) }
+    @objc private func findNewer(_ sender: Any?) { tabs.current?.focused?.findNext(older: false) }
     @objc private func showSettings(_ sender: Any?) { SettingsWindow.shared.show() }
     @objc private func focusLeft(_ sender: Any?) { tabs.current?.focus(direction: .left) }
     @objc private func focusRight(_ sender: Any?) { tabs.current?.focus(direction: .right) }
@@ -204,6 +207,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height
                 ))
                 NSGraphicsContext.current?.cgContext.resetClip()
+                // Whatever sits over the terminal was just painted out.
+                for overlay in panel.subviews where overlay !== panel.terminal {
+                    guard let rep = overlay.bitmapImageRepForCachingDisplay(in: overlay.bounds) else { continue }
+                    overlay.cacheDisplay(in: overlay.bounds, to: rep)
+                    rep.draw(
+                        in: overlay.convert(overlay.bounds, to: nil), from: .zero,
+                        operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil
+                    )
+                }
             }
             NSGraphicsContext.restoreGraphicsState()
             if let data = rep.representation(using: .png, properties: [:]) {
@@ -261,7 +273,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let editItem = NSMenuItem()
         let editMenu = NSMenu(title: "Edit")
+        // No target: these go to whatever is being edited, terminal or text box.
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+        add(editMenu, "Find…", #selector(find(_:)), "f")
+        add(editMenu, "Find Older", #selector(findOlder(_:)), "g")
+        add(editMenu, "Find Newer", #selector(findNewer(_:)), "g", [.command, .shift])
         editItem.submenu = editMenu
         main.addItem(editItem)
 

@@ -15,6 +15,12 @@ struct GridCell {
     var faint = false
     var wide = false
     var continuation = false
+    var selected = false
+    var match = Match.none
+
+    enum Match {
+        case none, other, current
+    }
 }
 
 /// A frame of the terminal, decoupled from the renderer and from libghostty.
@@ -22,6 +28,11 @@ struct GridSnapshot {
     var cols = 0
     var rows = 0
     var cells: [GridCell] = []
+    /// Cells whose text is more than one codepoint, such as a letter with a
+    /// separate accent. Rare, so they live beside the grid.
+    var clusters: [Int: String] = [:]
+    /// Rows whose text carries on in the next one.
+    var wraps: [Bool] = []
     var cursorX = 0
     var cursorY = 0
     var cursorVisible = true
@@ -34,12 +45,17 @@ struct GridSnapshot {
     mutating func reset(cols: Int, rows: Int) {
         self.cols = cols
         self.rows = rows
+        clusters.removeAll(keepingCapacity: true)
+        wraps = Array(repeating: false, count: rows)
         if cells.count != cols * rows {
             cells = Array(repeating: GridCell(), count: cols * rows)
         } else {
             for index in cells.indices { cells[index] = GridCell() }
         }
     }
+
+    /// Almost always empty, so the common case costs one check.
+    func cluster(_ x: Int, _ y: Int) -> String? { clusters.isEmpty ? nil : clusters[y * cols + x] }
 
     subscript(x: Int, y: Int) -> GridCell {
         get { cells[y * cols + x] }

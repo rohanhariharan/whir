@@ -20,6 +20,7 @@ final class SettingsWindow: NSWindowController {
             tabs.addTabViewItem(item)
         }
         add("Notifications", symbol: "bell", NotificationSettings(sounds: .shared))
+        add("Keyboard", symbol: "keyboard", KeyboardSettings())
 
         let window = NSWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
@@ -35,6 +36,26 @@ final class SettingsWindow: NSWindowController {
         if !window.isVisible { window.center() }
         showWindow(nil)
         window.makeKeyAndOrderFront(nil)
+    }
+}
+
+private struct KeyboardSettings: View {
+    @State private var optionIsMeta = Preferences.optionIsMeta
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Use Option as Meta", isOn: $optionIsMeta)
+                    .onChange(of: optionIsMeta) { _, value in Preferences.optionIsMeta = value }
+            } footer: {
+                Text("For shortcuts such as ⌥B to move back a word. Option then stops typing accents and symbols.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

@@ -6,7 +6,8 @@ import GhosttyVt
 /// terminal wants to say back to the pty (device status reports, mode queries,
 /// XTVERSION) is handed to `onWritePty`.
 final class GhosttyVT {
-    private var terminal: GhosttyTerminal?
+    private(set) var terminal: GhosttyTerminal?
+    private(set) var pointer: PointerSelection?
     private var state: GhosttyRenderState?
     private var rowIterator: GhosttyRenderStateRowIterator?
     private var rowCells: GhosttyRenderStateRowCells?
@@ -49,6 +50,11 @@ final class GhosttyVT {
 
         self.cols = cols
         self.rows = rows
+        if let terminal { pointer = PointerSelection(terminal: terminal) }
+
+        // The library keeps about a page of history unless told otherwise.
+        var history = 32 * 1024 * 1024
+        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &history)
 
         // The pty replies are the difference between a terminal that answers
         // "where is the cursor" and one that answers nothing at all.
@@ -61,6 +67,7 @@ final class GhosttyVT {
     }
 
     deinit {
+        pointer?.close()
         if let mouseEvent { ghostty_mouse_event_free(mouseEvent) }
         if let mouseEncoder { ghostty_mouse_encoder_free(mouseEncoder) }
         if let keyEvent { ghostty_key_event_free(keyEvent) }
@@ -129,8 +136,11 @@ final class GhosttyVT {
         snapshot.reset(cols: cols, rows: rows)
 
         var visible = true
+        // Scrolled back far enough, the cursor is not on screen at all.
+        var onScreen = true
+        ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_HAS_VALUE, &onScreen)
         if ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_CURSOR_VISIBLE, &visible) == GHOSTTY_SUCCESS {
-            snapshot.cursorVisible = visible
+            snapshot.cursorVisible = visible && onScreen
         }
         var shape = GHOSTTY_CURSOR_STYLE_BLOCK
         if ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_CURSOR_VISUAL_STYLE, &shape) == GHOSTTY_SUCCESS {
@@ -168,12 +178,24 @@ final class GhosttyVT {
                 rowIterator, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &self.rowCells
             ) == GHOSTTY_SUCCESS else { continue }
 
+            var rawRow: GhosttyRow = 0
+            if row < snapshot.rows,
+               ghostty_render_state_row_get(rowIterator, GHOSTTY_RENDER_STATE_ROW_DATA_RAW, &rawRow) == GHOSTTY_SUCCESS {
+                ghostty_row_get(rawRow, GHOSTTY_ROW_DATA_WRAP, &snapshot.wraps[row])
+            }
+            var selection = GhosttyRenderStateRowSelection()
+            selection.size = MemoryLayout<GhosttyRenderStateRowSelection>.size
+            let selected = ghostty_render_state_row_get(
+                rowIterator, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION, &selection
+            ) == GHOSTTY_SUCCESS ? Int(selection.start_x)...max(Int(selection.start_x), Int(selection.end_x)) : nil
+
             var column = 0
             while column < cols, ghostty_render_state_row_cells_next(rowCells) {
                 defer { column += 1 }
                 cellsSeen += 1
 
                 var cell = GridCell()
+                cell.selected = selected?.contains(column) ?? false
 
                 var raw: GhosttyCell = 0
                 if ghostty_render_state_row_cells_get(rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw)
@@ -220,6 +242,14 @@ final class GhosttyVT {
                     )
                 }
 
+                var length: UInt32 = 0
+                if cell.codepoint > 32, row < snapshot.rows, column < snapshot.cols,
+                   ghostty_render_state_row_cells_get(
+                       rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN, &length
+                   ) == GHOSTTY_SUCCESS, length > 1 {
+                    snapshot.clusters[row * cols + column] = cluster(length: Int(length))
+                }
+
                 if cell.codepoint > 32 { textCells += 1 }
                 if row < snapshot.rows, column < snapshot.cols {
                     snapshot[column, row] = cell
@@ -228,6 +258,16 @@ final class GhosttyVT {
         }
         debugStats = "rows=\(rowsSeen) cells=\(cellsSeen) text=\(textCells) failures=\(failures)"
         _ = failures
+    }
+
+    /// The whole text of the cell being read, when it is several codepoints.
+    private func cluster(length: Int) -> String {
+        var codepoints = [UInt32](repeating: 0, count: length)
+        codepoints.withUnsafeMutableBufferPointer { storage in
+            var buffer = GhosttyCodepointBuffer(ptr: storage.baseAddress, cap: storage.count, len: 0)
+            ghostty_render_state_row_cells_get(rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, &buffer)
+        }
+        return String(String.UnicodeScalarView(codepoints.compactMap(Unicode.Scalar.init)))
     }
 
     /// The encoder converts pixel positions to cells, so it needs the surface
@@ -269,31 +309,52 @@ final class GhosttyVT {
 
     // MARK: - Input
 
-    /// Encode a special key. The encoder is told the terminal's current modes
-    /// first, which is how DECCKM and the kitty protocol stop being our
-    /// problem.
-    func encode(key: GhosttyKey, mods: GhosttyMods) -> [UInt8] {
+    /// Encode a key press, repeat or release. The encoder is told the terminal's
+    /// current modes first, which is how DECCKM and the kitty protocol stop
+    /// being our problem.
+    ///
+    /// `text` is what the key typed, if anything, and `unshifted` the character
+    /// it would type with nothing held down.
+    func encode(
+        key: GhosttyKey,
+        action: GhosttyKeyAction,
+        mods: GhosttyMods,
+        text: String,
+        unshifted: Unicode.Scalar?,
+        optionIsMeta: Bool
+    ) -> [UInt8] {
         guard let terminal, let keyEncoder, let keyEvent else { return [] }
         ghostty_key_encoder_set_from_terminal(keyEncoder, terminal)
+        var option = optionIsMeta ? GHOSTTY_OPTION_AS_ALT_TRUE : GHOSTTY_OPTION_AS_ALT_FALSE
+        ghostty_key_encoder_set(keyEncoder, GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT, &option)
 
-        ghostty_key_event_set_action(keyEvent, GHOSTTY_KEY_ACTION_PRESS)
+        ghostty_key_event_set_action(keyEvent, action)
         ghostty_key_event_set_key(keyEvent, key)
         ghostty_key_event_set_mods(keyEvent, mods)
+        // Shift and Option have already had their effect on the text.
+        let spent: GhosttyMods = text.isEmpty || optionIsMeta ? 0 : mods & (1 << 0 | 1 << 2)
+        ghostty_key_event_set_consumed_mods(keyEvent, spent)
+        ghostty_key_event_set_unshifted_codepoint(keyEvent, unshifted?.value ?? 0)
 
-        var buffer = [UInt8](repeating: 0, count: 64)
-        var written = 0
-        let result = buffer.withUnsafeMutableBufferPointer { pointer in
-            ghostty_key_encoder_encode(keyEncoder, keyEvent, pointer.baseAddress, pointer.count, &written)
+        let typed = Array(text.utf8)
+        return typed.withUnsafeBufferPointer { typed in
+            // The event borrows the text, so it is taken back before returning.
+            ghostty_key_event_set_utf8(keyEvent, GhosttyString(ptr: typed.baseAddress, len: typed.count))
+            defer { ghostty_key_event_set_utf8(keyEvent, GhosttyString(ptr: nil, len: 0)) }
+
+            var buffer = [UInt8](repeating: 0, count: 64 + typed.count * 4)
+            var written = 0
+            let result = ghostty_key_encoder_encode(keyEncoder, keyEvent, &buffer, buffer.count, &written)
+            guard result == GHOSTTY_SUCCESS, written > 0 else { return [] }
+            return Array(buffer[0..<written])
         }
-        guard result == GHOSTTY_SUCCESS, written > 0 else { return [] }
-        return Array(buffer[0..<written])
     }
 
     /// Encode a pointer event. Returns nothing when the program never asked
     /// for mouse reporting, which is how clicks fall through to selection.
     func encodeMouse(
         action: GhosttyMouseAction,
-        button: GhosttyMouseButton,
+        button: GhosttyMouseButton?,
         x: CGFloat,
         y: CGFloat,
         mods: GhosttyMods
@@ -302,11 +363,14 @@ final class GhosttyVT {
         ghostty_mouse_encoder_set_from_terminal(mouseEncoder, terminal)
 
         ghostty_mouse_event_set_action(mouseEvent, action)
-        if action == GHOSTTY_MOUSE_ACTION_MOTION {
-            ghostty_mouse_event_clear_button(mouseEvent)
-        } else {
+        if let button {
             ghostty_mouse_event_set_button(mouseEvent, button)
+        } else {
+            ghostty_mouse_event_clear_button(mouseEvent)
         }
+        // Some programs only want movement while a button is down.
+        var held = button != nil && action != GHOSTTY_MOUSE_ACTION_RELEASE
+        ghostty_mouse_encoder_set(mouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED, &held)
         ghostty_mouse_event_set_mods(mouseEvent, mods)
         ghostty_mouse_event_set_position(
             mouseEvent,

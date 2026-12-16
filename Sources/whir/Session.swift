@@ -12,8 +12,8 @@ final class Session: NSView {
     /// An agent in one of the panels changed state.
     var onActivity: ((TerminalView, _ old: AgentActivity?, _ new: AgentActivity?) -> Void)?
 
-    override init(frame: NSRect) {
-        let first = PanelView(frame: .zero)
+    init(frame: NSRect, directory: String?) {
+        let first = PanelView(directory: directory)
         root = first
         super.init(frame: frame)
         wantsLayer = true
@@ -75,8 +75,8 @@ final class Session: NSView {
         }
     }
 
-    private func makePanel() -> PanelView {
-        let panel = PanelView(frame: .zero)
+    private func makePanel(directory: String?) -> PanelView {
+        let panel = PanelView(directory: directory)
         adopt(panel)
         return panel
     }
@@ -86,6 +86,13 @@ final class Session: NSView {
         panel.terminal.onExit = { [weak self, weak panel] in
             guard let self, let panel else { return }
             self.close(panel)
+        }
+        // A click moves the keyboard by itself; the session has to follow, or
+        // the next split or close would act on the panel you just left.
+        panel.terminal.onFocus = { [weak self, weak panel] in
+            guard let self, let panel, self.focused !== panel else { return }
+            self.focused = panel
+            self.refreshFocus()
         }
         panel.terminal.onActivity = { [weak self, weak panel] old, new in
             guard let self, let panel else { return }
@@ -120,7 +127,7 @@ final class Session: NSView {
 
     func split(_ target: PanelView? = nil, axis: SplitNodeView.Axis) {
         guard let target = target ?? focused else { return }
-        let fresh = makePanel()
+        let fresh = makePanel(directory: target.terminal.session.workingDirectory())
 
         // The new node starts with all of the space given to the existing
         // panel and nothing to the new one, then the halves pull apart.

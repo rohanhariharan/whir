@@ -187,10 +187,12 @@ final class TabHost: NSView {
 
     // MARK: - Sessions
 
+    /// A new session starts where you are. A new workspace starts at home.
     @discardableResult
     func addSession() -> Session? {
         guard workspaces.indices.contains(activeWorkspace) else { return nil }
-        let session = Session(frame: content.bounds)
+        let directory = current?.focused?.terminal.session.workingDirectory()
+        let session = Session(frame: content.bounds, directory: directory)
         session.isHidden = true
         session.onEmpty = { [weak self, weak session] in
             if let session { self?.close(session: session) }

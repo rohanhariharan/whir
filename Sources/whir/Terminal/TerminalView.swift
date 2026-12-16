@@ -8,7 +8,7 @@ import Metal
 /// glyph, underline and cursor.
 final class TerminalView: NSView {
     let session = TerminalSession()
-    private var ghostty: GhosttyVT?
+    private(set) var ghostty: GhosttyVT?
 
     /// The program in the foreground, polled rather than pushed: it changes
     /// when a child takes the pty, not when bytes arrive.
@@ -24,23 +24,54 @@ final class TerminalView: NSView {
     private var records = AgentRecords()
 
     private var started = false
-    private var cellW: CGFloat = 8
-    private var cellH: CGFloat = 16
+    private(set) var cellW: CGFloat = 8
+    private(set) var cellH: CGFloat = 16
     private var ascent: CGFloat = 12
     private var cols = 80
     private var rows = 24
 
-    private let padX: CGFloat = 14
-    private let padY: CGFloat = 12
+    let padX: CGFloat = 14
+    let padY: CGFloat = 12
 
     private let metalLayer = CAMetalLayer()
     private var surface: MetalSurface?
     private var renderScheduled = false
-    private var snapshot = GridSnapshot()
+    /// The last frame, kept for questions about what is where.
+    private(set) var snapshot = GridSnapshot()
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    // Typing: see TerminalView+Keyboard.
+    /// The word an input method is still putting together.
+    var marked = ""
+    /// Text produced by the key being handled, or nil outside `keyDown`.
+    var typed: [String]?
+
+    // The pointer: see TerminalView+Pointer.
+    enum Press {
+        case program, selection, link(TerminalLink)
+    }
+    /// What the left button is doing while it is down.
+    var press: Press?
+    var autoscroll: Timer?
+    var wheel: CGFloat = 0
+    var hoveredLink: TerminalLink?
+    var pointerShape = NSCursor.iBeam
+
+    private let scrollThumb = CALayer()
+    private var scrollThumbTimer: Timer?
+    private var search: TerminalSearch?
+    /// How the search is going: the selected match and how many there are.
+    var onSearch: ((_ current: Int?, _ total: Int) -> Void)?
+
+    /// Where the shell starts. Nil is the home folder.
+    private let directory: String?
+    /// This terminal took the keyboard.
+    var onFocus: (() -> Void)?
+
+    init(directory: String?) {
+        self.directory = directory
+        super.init(frame: .zero)
         wantsLayer = true
+        registerForDraggedTypes([.fileURL, .string])
         layer?.backgroundColor = Theme.current.pane.cgColor
 
         if let device = MTLCreateSystemDefaultDevice(), let created = MetalSurface(device: device) {
@@ -55,6 +86,9 @@ final class TerminalView: NSView {
             metalLayer.contentsScale = window?.backingScaleFactor ?? 2
             layer?.addSublayer(metalLayer)
         }
+        scrollThumb.cornerRadius = 3
+        scrollThumb.opacity = 0
+        layer?.addSublayer(scrollThumb)
 
         ghostty = GhosttyVT(cols: 80, rows: 24)
         ghostty?.setColors(Theme.current)
@@ -92,6 +126,8 @@ final class TerminalView: NSView {
 
     deinit {
         programTimer?.invalidate()
+        autoscroll?.invalidate()
+        scrollThumbTimer?.invalidate()
     }
 
     // MARK: - Geometry
@@ -99,7 +135,7 @@ final class TerminalView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
-    private var scale: CGFloat { window?.backingScaleFactor ?? 2 }
+    var scale: CGFloat { window?.backingScaleFactor ?? 2 }
 
     private func invalidateMetrics() {
         let font = Theme.current.font
@@ -183,7 +219,7 @@ final class TerminalView: NSView {
         guard !started, Animator.running == 0, bounds.width > 40, bounds.height > 40 else { return }
         started = true
         recomputeGrid()
-        session.start(cols: cols, rows: rows)
+        session.start(cols: cols, rows: rows, directory: directory)
         startProgramTimer()
 
         if let command = ProcessInfo.processInfo.environment["WHIR_RUN"] {
@@ -253,7 +289,8 @@ final class TerminalView: NSView {
             metalLayer.drawableSize = size
         }
 
-        ghostty.fill(&snapshot)
+        updateSnapshot()
+        placeScrollThumb()
 
         surface.render(
             snapshot: snapshot,
@@ -271,6 +308,79 @@ final class TerminalView: NSView {
         )
     }
 
+    /// The terminal's own contents, then everything Whir draws on top of them.
+    private func updateSnapshot() {
+        guard let ghostty else { return }
+        // Searching may scroll to a match, so it goes before reading the grid.
+        if let search {
+            if search.advance() { requestRender() }
+            onSearch?(search.current, search.total)
+        }
+        ghostty.fill(&snapshot)
+        search?.highlight(in: &snapshot)
+        if let link = hoveredLink {
+            for (row, columns) in link.columns where row < snapshot.rows {
+                for column in columns where column < snapshot.cols { snapshot[column, row].underline = true }
+            }
+        }
+        drawComposition(in: &snapshot)
+    }
+
+    // MARK: - Scroll position
+
+    /// A thin marker while scrolling, gone shortly after.
+    func showScrollThumb() {
+        fadeScrollThumb(to: 1)
+        scrollThumbTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.9, repeats: false) { [weak self] _ in self?.fadeScrollThumb(to: 0) }
+        RunLoop.main.add(timer, forMode: .common)
+        scrollThumbTimer = timer
+    }
+
+    private func fadeScrollThumb(to opacity: Float) {
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(opacity > 0 ? 0.08 : 0.3)
+        scrollThumb.opacity = opacity
+        CATransaction.commit()
+    }
+
+    private func placeScrollThumb() {
+        guard let scroll = ghostty?.scroll else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        scrollThumb.isHidden = scroll.total <= scroll.visible
+        guard !scrollThumb.isHidden else { return }
+        let track = bounds.height - 12
+        let height = max(28, track * CGFloat(scroll.visible) / CGFloat(scroll.total))
+        let travel = CGFloat(scroll.offset) / CGFloat(scroll.total - scroll.visible)
+        scrollThumb.frame = CGRect(x: bounds.width - 9, y: 6 + (track - height) * travel, width: 6, height: height)
+        scrollThumb.backgroundColor = Theme.current.ink.withAlphaComponent(0.28).cgColor
+    }
+
+    func frameOfCell(_ cell: GridPoint) -> NSRect {
+        NSRect(x: padX + CGFloat(cell.x) * cellW, y: padY + CGFloat(cell.y) * cellH, width: cellW, height: cellH)
+    }
+
+    // MARK: - Search
+
+    func look(for text: String) {
+        if search == nil, let terminal = ghostty?.terminal { search = TerminalSearch(terminal: terminal) }
+        search?.look(for: text)
+        requestRender()
+    }
+
+    func selectMatch(older: Bool) {
+        older ? search?.selectOlder() : search?.selectNewer()
+        showScrollThumb()
+        requestRender()
+    }
+
+    func endSearch() {
+        search = nil
+        requestRender()
+    }
+
     /// Typing goes here. Anywhere else the cursor is drawn hollow.
     var hasKeyboard: Bool {
         window?.isKeyWindow == true && window?.firstResponder === self
@@ -278,6 +388,7 @@ final class TerminalView: NSView {
 
     override func becomeFirstResponder() -> Bool {
         requestRender()
+        onFocus?()
         return true
     }
 
@@ -301,8 +412,8 @@ final class TerminalView: NSView {
 
     /// Dev only: the surface rendered offscreen, so we can see what Metal drew.
     func snapshotImage() -> NSImage? {
-        guard let surface, let ghostty else { return nil }
-        ghostty.fill(&snapshot)
+        guard let surface else { return nil }
+        updateSnapshot()
         return surface.snapshot(
             snapshot: snapshot,
             theme: Theme.current,
@@ -356,132 +467,5 @@ final class TerminalView: NSView {
             + "visible=\(snapshot.cursorVisible)\n"
             + "row0=[\(sample)]\n"
             + "\(ghostty.debugStats)\n"
-    }
-
-    // MARK: - Mouse
-
-    /// Surface-space position in pixels, which is what the encoder wants.
-    private func surfacePoint(_ event: NSEvent) -> (x: CGFloat, y: CGFloat) {
-        let point = convert(event.locationInWindow, from: nil)
-        return ((point.x - padX) * scale, (point.y - padY) * scale)
-    }
-
-    private func sendMouse(_ event: NSEvent, action: GhosttyMouseAction, button: GhosttyMouseButton) {
-        window?.makeFirstResponder(self)
-        let point = surfacePoint(event)
-        let bytes = ghostty?.encodeMouse(
-            action: action,
-            button: button,
-            x: point.x,
-            y: point.y,
-            mods: mods(for: event)
-        ) ?? []
-        if !bytes.isEmpty { session.write(bytes) }
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        sendMouse(event, action: GHOSTTY_MOUSE_ACTION_PRESS, button: GHOSTTY_MOUSE_BUTTON_LEFT)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        sendMouse(event, action: GHOSTTY_MOUSE_ACTION_RELEASE, button: GHOSTTY_MOUSE_BUTTON_LEFT)
-    }
-
-    override func rightMouseDown(with event: NSEvent) {
-        sendMouse(event, action: GHOSTTY_MOUSE_ACTION_PRESS, button: GHOSTTY_MOUSE_BUTTON_RIGHT)
-    }
-
-    override func rightMouseUp(with event: NSEvent) {
-        sendMouse(event, action: GHOSTTY_MOUSE_ACTION_RELEASE, button: GHOSTTY_MOUSE_BUTTON_RIGHT)
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        sendMouse(event, action: GHOSTTY_MOUSE_ACTION_MOTION, button: GHOSTTY_MOUSE_BUTTON_LEFT)
-    }
-
-    override func otherMouseDown(with event: NSEvent) {
-        sendMouse(event, action: GHOSTTY_MOUSE_ACTION_PRESS, button: GHOSTTY_MOUSE_BUTTON_MIDDLE)
-    }
-
-    override func otherMouseUp(with event: NSEvent) {
-        sendMouse(event, action: GHOSTTY_MOUSE_ACTION_RELEASE, button: GHOSTTY_MOUSE_BUTTON_MIDDLE)
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        let up = event.scrollingDeltaY > 0
-        let button: GhosttyMouseButton = up ? GHOSTTY_MOUSE_BUTTON_FOUR : GHOSTTY_MOUSE_BUTTON_FIVE
-        sendMouse(event, action: GHOSTTY_MOUSE_ACTION_PRESS, button: button)
-        sendMouse(event, action: GHOSTTY_MOUSE_ACTION_RELEASE, button: button)
-    }
-
-    // MARK: - Input
-
-    override func keyDown(with event: NSEvent) {
-        if let bytes = bytes(for: event) {
-            session.write(bytes)
-        } else {
-            super.keyDown(with: event)
-        }
-    }
-
-    private func mods(for event: NSEvent) -> GhosttyMods {
-        var mods: GhosttyMods = 0
-        let flags = event.modifierFlags
-        if flags.contains(.shift) { mods |= 1 << 0 }
-        if flags.contains(.control) { mods |= 1 << 1 }
-        if flags.contains(.option) { mods |= 1 << 2 }
-        if flags.contains(.command) { mods |= 1 << 3 }
-        return mods
-    }
-
-    private func bytes(for event: NSEvent) -> [UInt8]? {
-        if let special = event.specialKey, let key = Self.key(for: special) {
-            let encoded = ghostty?.encode(key: key, mods: mods(for: event)) ?? []
-            if !encoded.isEmpty { return encoded }
-        }
-
-        guard let characters = event.characters, !characters.isEmpty else { return nil }
-
-        if event.modifierFlags.contains(.control) {
-            return controlBytes(for: characters) ?? Array(characters.utf8)
-        }
-
-        if characters == "\u{1b}" { return [0x1b] }
-        if characters == "\u{7f}" { return [0x7f] }
-        return Array(characters.utf8)
-    }
-
-    private static func key(for special: NSEvent.SpecialKey) -> GhosttyKey? {
-        switch special {
-        case .upArrow: return GHOSTTY_KEY_ARROW_UP
-        case .downArrow: return GHOSTTY_KEY_ARROW_DOWN
-        case .leftArrow: return GHOSTTY_KEY_ARROW_LEFT
-        case .rightArrow: return GHOSTTY_KEY_ARROW_RIGHT
-        case .home: return GHOSTTY_KEY_HOME
-        case .end: return GHOSTTY_KEY_END
-        case .pageUp: return GHOSTTY_KEY_PAGE_UP
-        case .pageDown: return GHOSTTY_KEY_PAGE_DOWN
-        case .deleteForward: return GHOSTTY_KEY_DELETE
-        case .tab: return GHOSTTY_KEY_TAB
-        case .backTab: return GHOSTTY_KEY_TAB
-        case .carriageReturn, .enter: return GHOSTTY_KEY_ENTER
-        default: return nil
-        }
-    }
-
-    private func controlBytes(for characters: String) -> [UInt8]? {
-        guard let scalar = characters.unicodeScalars.first else { return nil }
-        let value = scalar.value
-        if (0x61...0x7a).contains(value) { return [UInt8(value - 0x60)] }
-        if (0x41...0x5a).contains(value) { return [UInt8(value - 0x40)] }
-        switch scalar {
-        case "[": return [0x1b]
-        case "\\": return [0x1c]
-        case "]": return [0x1d]
-        case "^": return [0x1e]
-        case "_": return [0x1f]
-        case " ": return [0x00]
-        default: return nil
-        }
     }
 }

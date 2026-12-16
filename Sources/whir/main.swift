@@ -12,6 +12,7 @@ if !arguments.isEmpty {
     exit(1)
 }
 
+Preferences.registerDefaults()
 let app = NSApplication.shared
 
 if let appearance = ProcessInfo.processInfo.environment["WHIR_APPEARANCE"] {
