@@ -20,45 +20,10 @@ final class Workspace {
     }
 }
 
-/// The line above the panes: what you are looking at and where it is running.
-final class PaneHeaderView: NSView {
-    var title = "" {
-        didSet { if oldValue != title { needsDisplay = true } }
-    }
-    var detail = "" {
-        didSet { if oldValue != detail { needsDisplay = true } }
-    }
-
-    override var isFlipped: Bool { true }
-
-    /// It is part of the title bar, so the pointer drags the window through it.
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let theme = Theme.current
-        let used = Chrome.text(
-            title, in: bounds, font: .systemFont(ofSize: 13, weight: .medium), color: theme.ink
-        )
-        let x = used + 8
-        guard !detail.isEmpty, bounds.width - x > 40 else { return }
-        Chrome.text(
-            detail,
-            in: NSRect(x: x, y: 0, width: bounds.width - x, height: bounds.height),
-            font: .systemFont(ofSize: 13), color: theme.tertiary
-        )
-    }
-}
-
 /// The window: a rail on the left, the active session's panes on the right.
 final class TabHost: NSView {
     private let content = NSView()
     private let sidebar = SidebarView()
-    private let paneHeader = PaneHeaderView()
     private(set) var workspaces: [Workspace] = []
     private(set) var activeWorkspace = 0
     private var sidebarVisible = true
@@ -84,7 +49,6 @@ final class TabHost: NSView {
 
         addSubview(sidebar)
         addSubview(content)
-        addSubview(paneHeader)
         addSubview(railToggle)
         railToggle.onClick = { [weak self] in self?.toggleSidebar() }
 
@@ -167,15 +131,14 @@ final class TabHost: NSView {
 
         // With the rail open its own edge is the gap; closed, the panes need one.
         let left = max(gap, rail)
+        // The rail holds the traffic lights. Without it they need a row above.
+        let top = (bar + (gap - bar) * railProgress).rounded()
         content.frame = NSRect(
             x: left,
-            y: bar,
+            y: top,
             width: max(0, bounds.width - left - gap),
-            height: max(0, bounds.height - bar - gap)
+            height: max(0, bounds.height - top - gap)
         )
-
-        let titleX = max(left + 6, railToggle.frame.maxX + 10)
-        paneHeader.frame = NSRect(x: titleX, y: 0, width: max(0, bounds.width - titleX - 16), height: bar)
 
         for workspace in workspaces {
             for session in workspace.sessions {
@@ -203,7 +166,15 @@ final class TabHost: NSView {
     /// Without `show` it opens in the background and you keep your place.
     @discardableResult
     func addSession(_ first: PaneContent, to workspace: Int, show: Bool) -> Session {
-        let session = Session(frame: content.bounds, content: first)
+        addSession(PanelView(first), to: workspace, show: show)
+    }
+
+    @discardableResult
+    private func addSession(_ first: PanelView, to workspace: Int, show: Bool) -> Session {
+        let session = Session(frame: content.bounds, panel: first)
+        session.onDetach = { [weak self, weak session] in
+            if let session { self?.detach($0, from: session) }
+        }
         session.isHidden = true
         session.onEmpty = { [weak self, weak session] in
             if let session { self?.close(session: session) }
@@ -223,6 +194,14 @@ final class TabHost: NSView {
             refresh()
         }
         return session
+    }
+
+    /// Give a panel a session of its own, and go there.
+    func detach(_ panel: PanelView, from session: Session) {
+        guard panel.split != nil, let place = place(of: session) else { return }
+        session.remove(panel)
+        addSession(panel, to: place.workspace, show: true)
+        current?.settle()
     }
 
     func openProject() {
@@ -432,11 +411,14 @@ final class TabHost: NSView {
                 colorIndex: workspace.colorIndex,
                 collapsed: workspace.collapsed,
                 sessions: workspace.sessions.map { session in
-                    let label = Self.label(for: session)
+                    // An idle shell is named by its folder already.
+                    let panel = session.focused
+                    let program = panel?.terminal.map { $0.editor?.program ?? $0.program } ?? panel?.heading.program
+                    let folder = panel?.terminal?.session.workingDirectory().map { (($0 as NSString).abbreviatingWithTildeInPath as NSString).lastPathComponent }
                     return TabInfo(
-                        title: label.title,
-                        detail: label.program == nil ? "" : label.folder,
-                        program: label.program,
+                        title: panel?.content.title ?? "",
+                        detail: program == nil ? "" : folder ?? "",
+                        program: program,
                         activity: session.activity
                     )
                 },
@@ -449,39 +431,14 @@ final class TabHost: NSView {
         let waiting = workspaces.contains { $0.sessions.contains { $0 !== current && $0.activity?.state == .blocked } }
         railToggle.highlighted = !sidebarVisible && waiting
 
-        if let current {
-            let label = Self.label(for: current)
-            paneHeader.title = label.title
-            paneHeader.detail = label.path == label.title ? "" : label.path
-        }
-    }
-
-    /// What to call a session. A running program is its name; an idle shell is
-    /// the folder it sits in, because a rail of rows all reading "zsh" tells
-    /// you nothing.
-    private static func label(
-        for session: Session
-    ) -> (title: String, folder: String, path: String, program: String?) {
-        let panel = session.focused ?? session.allPanels().first
-        if let browser = panel?.browser { return (browser.title, "", browser.address, "browser") }
-        if let project = panel?.project {
-            let path = project.repository?.root ?? project.folder
-            return (project.title, "", (path as NSString).abbreviatingWithTildeInPath, "project")
-        }
-        if let reader = panel?.reader {
-            return (reader.title, "", (reader.file.path as NSString).abbreviatingWithTildeInPath, "document")
-        }
-        guard let terminal = panel?.terminal else { return ("", "", "", nil) }
-        let path = terminal.session.workingDirectory()
-            .map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
-        return (terminal.title, (path as NSString).lastPathComponent, path, terminal.program)
+        for panel in current?.allPanels() ?? [] { panel.refreshHeading() }
     }
 
     var dumpFrames: String {
         var out = "rail=\(sidebarWidth) sidebar=\(sidebar.frame) sessions=\(workspaces.map { $0.sessions.count })\n"
         out += "content=\(content.frame)\n"
         for panel in current?.allPanels() ?? [] {
-            out += "panel=\(panel.convert(panel.bounds, to: self)) focused=\(panel.isFocused)\n"
+            out += "panel=\(panel.convert(panel.bounds, to: self)) focused=\(panel.isFocused) hidden=\(panel.isHiddenOrHasHiddenAncestor) \(panel.header.heading)\n"
         }
         return out
     }

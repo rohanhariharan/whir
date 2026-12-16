@@ -14,8 +14,10 @@ final class Session: NSView {
     /// An agent in one of the panels changed state.
     var onActivity: ((TerminalView, _ old: AgentActivity?, _ new: AgentActivity?) -> Void)?
 
-    init(frame: NSRect, content: PaneContent) {
-        let first = PanelView(content)
+    /// A panel wants to be in a session of its own.
+    var onDetach: ((PanelView) -> Void)?
+
+    init(frame: NSRect, panel first: PanelView) {
         root = first
         super.init(frame: frame)
         wantsLayer = true
@@ -62,11 +64,40 @@ final class Session: NSView {
     }
 
     func focus(_ panel: PanelView) {
+        if zoomed !== panel { zoomed = nil }
         focused = panel
         // A session in the background keeps its own idea of focus without
         // taking the keyboard from the one on screen.
         if !isHiddenOrHasHiddenAncestor { window?.giveKeyboard(to: panel.content.keyboardTarget) }
         refreshFocus()
+    }
+
+    /// The panel that has the whole session for now. The others keep their
+    /// places, and come back when it shrinks or another is chosen.
+    private(set) var zoomed: PanelView? {
+        didSet {
+            guard oldValue !== zoomed else { return }
+            func walk(_ node: NSView) {
+                guard let split = node as? SplitNodeView else { return }
+                split.zoomed = zoomed.flatMap { $0.isDescendant(of: split.first) ? split.first : $0.isDescendant(of: split.second) ? split.second : nil }
+                window?.invalidateCursorRects(for: split)
+                walk(split.first)
+                walk(split.second)
+            }
+            walk(root)
+            oldValue?.header.isZoomed = false
+            zoomed?.header.isZoomed = true
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+            settle()
+        }
+    }
+
+    func toggleZoom(_ panel: PanelView) {
+        guard panel.split != nil else { return }
+        let next = zoomed === panel ? nil : panel
+        focus(panel)
+        zoomed = next
     }
 
     private func refreshFocus() {
@@ -79,6 +110,17 @@ final class Session: NSView {
 
     /// A panel whose shell has exited closes itself, wherever it is.
     private func adopt(_ panel: PanelView) {
+        panel.header.onPress = { [weak self, weak panel] in if let self, let panel, self.focused !== panel { self.focus(panel) } }
+        panel.header.onAction = { [weak self, weak panel] action in
+            guard let self, let panel else { return }
+            switch action {
+            case .splitRight: self.split(panel, axis: .horizontal)
+            case .splitDown: self.split(panel, axis: .vertical)
+            case .detach: self.onDetach?(panel)
+            case .zoom: self.toggleZoom(panel)
+            case .close: self.close(panel)
+            }
+        }
         panel.content.onExit = { [weak self, weak panel] in
             guard let self, let panel else { return }
             self.close(panel)
@@ -106,6 +148,10 @@ final class Session: NSView {
             guard let self, let panel else { return }
             self.open(url, beside: panel)
         }
+        panel.project?.onOpenFile = { [weak self, weak panel] file in
+            guard let self, let panel else { return }
+            self.open(file: file, beside: panel)
+        }
         panel.project?.onRun = { [weak self, weak panel] command in
             guard let self, let panel else { return }
             let terminal = TerminalView(directory: panel.content.workingDirectory)
@@ -129,6 +175,31 @@ final class Session: NSView {
             ? ReaderView(file: url, directory: directory) : BrowserView(url: url, directory: directory)
         let room = room(beside: target)
         return split(room.panel, axis: room.axis, content: content, focus: focus)
+    }
+
+    /// Show a file as it is, in a panel of its own. Asked for again, it is the
+    /// same one.
+    @discardableResult
+    func show(file: URL, beside target: PanelView) -> PanelView? {
+        if let open = allPanels().first(where: { $0.reader?.file == file }) {
+            focus(open)
+            return open
+        }
+        let room = room(beside: target)
+        return split(room.panel, axis: room.axis, content: ReaderView(file: file, directory: target.content.workingDirectory))
+    }
+
+    /// Open a file the way Settings says to.
+    func open(file: URL, beside target: PanelView) {
+        // A name can hold anything, and keys among it would be pressed.
+        let isPlain = !file.path.unicodeScalars.contains { $0.properties.generalCategory == .control }
+        guard Preferences.fileOpener == .nano, isPlain else { show(file: file, beside: target); return }
+        let terminal = TerminalView(directory: target.content.workingDirectory)
+        terminal.editor = ("nano", file.lastPathComponent)
+        let room = room(beside: target)
+        split(room.panel, axis: room.axis, content: terminal)
+        // In place of the shell, so leaving nano closes the panel.
+        terminal.run("exec nano \(TerminalView.quoted(file.path))")
     }
 
     /// The project a panel is in. Asked for again, it is the same pane, as it
@@ -228,6 +299,7 @@ final class Session: NSView {
     ) -> PanelView? {
         guard let target = target ?? focused else { return nil }
         let fresh = PanelView(content ?? TerminalView(directory: target.content.workingDirectory))
+        zoomed = nil
         adopt(fresh)
 
         // The new node starts with all of the space given to the existing
@@ -298,10 +370,19 @@ final class Session: NSView {
 
     func close(_ target: PanelView? = nil) {
         guard let target = target ?? focused else { return }
-        guard let split = target.split else {
+        guard target.split != nil else {
             onEmpty?()
             return
         }
+        remove(target)
+        target.content.shutDown()
+        target.content.removeFromSuperview()
+    }
+
+    /// Take a panel out, still running. The last one can't be.
+    func remove(_ target: PanelView) {
+        guard let split = target.split else { return }
+        zoomed = nil
 
         let sibling = split.first === target ? split.second : split.first
         let grand = split.parentSplit
@@ -325,9 +406,8 @@ final class Session: NSView {
             }
         }
 
-        target.content.shutDown()
-        target.content.removeFromSuperview()
         target.removeFromSuperview()
+        target.split = nil
 
         // Closing the panel you are in hands the keyboard to whatever takes its
         // place. One that closes elsewhere must not move it.
@@ -348,6 +428,7 @@ final class Session: NSView {
     // MARK: - Focus movement
 
     func focus(direction: Direction) {
+        zoomed = nil
         guard let current = focused else { return }
         let origin = current.windowPoint
         let candidates = allPanels().filter { $0 !== current }

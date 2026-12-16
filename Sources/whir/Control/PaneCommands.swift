@@ -141,7 +141,7 @@ extension CommandRunner {
         var target = try arguments.option("--pane").map(place) ?? here(call)
         let focus = arguments.flag("--focus")
         let side: SplitNodeView.Axis? = arguments.flag("--down") ? .vertical : arguments.flag("--right") ? .horizontal : nil
-        let name = try arguments.next("Markdown file")
+        let name = try arguments.next("file")
         try arguments.finish()
 
         let file = call.url(forPath: name)
@@ -152,7 +152,9 @@ extension CommandRunner {
                     ? "'\(name)' is a web address; use `whir browser open \(name)`" : "there is no file at \(file.path)"
             )
         }
-        guard ReaderView.reads(file) else { throw CommandError("whir open shows Markdown files, and \(file.lastPathComponent) isn't one") }
+        var isFolder: ObjCBool = false
+        FileManager.default.fileExists(atPath: file.path, isDirectory: &isFolder)
+        if isFolder.boolValue { throw CommandError("\(file.lastPathComponent) is a folder") }
         _ = try ReaderView.text(of: file)
 
         // Asked for again, it is the same document, not another pane.

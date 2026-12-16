@@ -42,13 +42,14 @@ final class SettingsWindow: NSWindowController {
 }
 
 private enum SettingsPage: String, CaseIterable, Identifiable {
-    case appearance = "Appearance", notifications = "Notifications", keyboard = "Keyboard", agents = "Agents"
+    case appearance = "Appearance", behavior = "Behavior", notifications = "Notifications", keyboard = "Keyboard", agents = "Agents"
 
     var id: Self { self }
 
     var symbol: String {
         switch self {
         case .appearance: return "circle.lefthalf.filled"
+        case .behavior: return "slider.horizontal.3"
         case .notifications: return "bell.fill"
         case .keyboard: return "keyboard.fill"
         case .agents: return "sparkles"
@@ -58,6 +59,7 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
     var color: UInt32 {
         switch self {
         case .appearance: return 0x3f72c4
+        case .behavior: return 0x3f8f6b
         case .notifications: return 0xd4643f
         case .keyboard: return 0x6b6e76
         case .agents: return 0x8a5cc0
@@ -101,6 +103,7 @@ struct SettingsView: View {
                 Group {
                     switch page {
                     case .appearance: AppearanceSettings()
+                    case .behavior: BehaviorSettings()
                     case .notifications: NotificationSettings(sounds: .shared)
                     case .keyboard: KeyboardSettings()
                     case .agents: AgentSettings()

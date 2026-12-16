@@ -20,6 +20,18 @@ enum Preferences {
         set { defaults.set(newValue, forKey: controlKey) }
     }
 
+    /// What a file chosen in a project opens in.
+    enum FileOpener: String, CaseIterable {
+        case viewer, nano
+    }
+
+    private static let openerKey = "whir.files.opener"
+
+    static var fileOpener: FileOpener {
+        get { defaults.string(forKey: openerKey).flatMap(FileOpener.init) ?? .viewer }
+        set { defaults.set(newValue.rawValue, forKey: openerKey) }
+    }
+
     // MARK: - Appearance
 
     enum Appearance: String, CaseIterable {

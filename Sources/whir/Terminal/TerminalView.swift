@@ -14,6 +14,20 @@ final class TerminalView: NSView, PaneContent {
     /// when a child takes the pty, not when bytes arrive.
     private(set) var program: String?
     private var programTimer: Timer?
+    /// When the program was last seen to change, and the last title given.
+    private var programSince = Date.distantPast
+    private var given: (title: String, at: Date)?
+    /// The editor that runs here in place of a shell, and the name of its file.
+    /// Having no shell under it, it can't be told from one.
+    var editor: (program: String, file: String)?
+    /// What the running program calls itself. A title from before it started
+    /// was the shell's, and outlives nobody.
+    var programTitle: String? {
+        guard program != nil else { return nil }
+        // The program is noticed a moment after it starts.
+        if let given, !given.title.isEmpty, given.at > programSince.addingTimeInterval(-1) { return given.title }
+        return nil
+    }
 
     /// The shell finished and this terminal has nothing left to show.
     var onExit: (() -> Void)?
@@ -116,6 +130,7 @@ final class TerminalView: NSView, PaneContent {
 
         ghostty?.onAgentReport = { [weak self] report in self?.updateRecords { $0.apply(report) } }
         ghostty?.onPrompt = { [weak self] in self?.updateRecords { $0.programEnded() } }
+        ghostty?.onTitle = { [weak self] title in self?.given = (title, Date()) }
         ghostty?.onCommandEnd = { [weak self] code in self?.exitCode = code }
 
         session.onOutput = { [weak self] chunk in
@@ -237,7 +252,14 @@ final class TerminalView: NSView, PaneContent {
     }
 
     private func startIfNeeded() {
-        guard !started, Animator.running == 0, bounds.width > 40, bounds.height > 40 else { return }
+        if !started, Animator.running > 0 {
+            // It may be another session that moves, which won't say when it ends.
+            return Animator.whenStill { [weak self] in
+                self?.needsLayout = true
+                self?.layoutSubtreeIfNeeded()
+            }
+        }
+        guard !started, bounds.width > 40, bounds.height > 40 else { return }
         started = true
         recomputeGrid()
         session.start(cols: cols, rows: rows, directory: directory, variables: controlVariables)
@@ -258,6 +280,7 @@ final class TerminalView: NSView, PaneContent {
             let name = self.session.foregroundProgram()
             guard name != self.program else { return }
             self.program = name
+            self.programSince = Date()
             // Most shells never announce their prompt, so the shell taking the
             // terminal back is the other sign that the program is gone.
             if name == nil { self.updateRecords { $0.programEnded() } }
@@ -406,7 +429,7 @@ final class TerminalView: NSView, PaneContent {
     var title: String {
         let folder = ((workingDirectory ?? "") as NSString).abbreviatingWithTildeInPath
         let name = (folder as NSString).lastPathComponent
-        return program ?? (name.isEmpty ? session.shellName : name)
+        return editor?.file ?? program ?? (name.isEmpty ? session.shellName : name)
     }
     func shutDown() { session.terminate() }
     func settle() { needsLayout = true }

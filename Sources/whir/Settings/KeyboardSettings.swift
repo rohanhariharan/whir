@@ -73,6 +73,6 @@ private struct ShortcutGroup: Identifiable {
     }
 
     private static let arrows = [
-        NSLeftArrowFunctionKey: "←", NSRightArrowFunctionKey: "→", NSUpArrowFunctionKey: "↑", NSDownArrowFunctionKey: "↓",
+        13: "↩", NSLeftArrowFunctionKey: "←", NSRightArrowFunctionKey: "→", NSUpArrowFunctionKey: "↑", NSDownArrowFunctionKey: "↓",
     ]
 }

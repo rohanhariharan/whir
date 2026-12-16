@@ -14,6 +14,7 @@ final class PanelView: NSView {
     var kind: String {
         browser != nil ? "browser" : reader != nil ? "document" : project != nil ? "project" : "terminal"
     }
+    let header = PanelHeader()
     private var findBar: FindBar?
     weak var split: SplitNodeView?
 
@@ -32,14 +33,52 @@ final class PanelView: NSView {
 
         terminal?.paneID = id
         content.translatesAutoresizingMaskIntoConstraints = false
+        header.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
+        addSubview(header)
         NSLayoutConstraint.activate([
             content.leadingAnchor.constraint(equalTo: leadingAnchor),
             content.trailingAnchor.constraint(equalTo: trailingAnchor),
-            content.topAnchor.constraint(equalTo: topAnchor),
+            header.leadingAnchor.constraint(equalTo: leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: trailingAnchor),
+            header.topAnchor.constraint(equalTo: topAnchor),
+            header.heightAnchor.constraint(equalToConstant: PanelHeader.height),
+            content.topAnchor.constraint(equalTo: header.bottomAnchor),
             content.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        refreshHeading()
     }
+
+    // MARK: - Heading
+
+    /// What is in here, in a few words. A running program is its name or the
+    /// title it gives itself; an idle shell is the folder it sits in.
+    var heading: PanelHeader.Heading {
+        func short(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
+        if let browser { return .init(title: browser.title, program: "browser") }
+        if let project { return .init(title: project.title, detail: short(project.repository?.root ?? project.folder), program: "project") }
+        if let reader {
+            let folder = short(reader.file.deletingLastPathComponent().path)
+            return .init(title: reader.title, detail: reader.problem == "deleted" ? "Deleted from \(folder)" : folder, program: "document")
+        }
+        guard let terminal else { return .init() }
+        let path = short(terminal.session.workingDirectory() ?? "")
+        let title = terminal.programTitle ?? terminal.title
+        return .init(title: title, detail: title == path ? "" : path, program: terminal.editor?.program ?? terminal.program ?? terminal.session.shellName)
+    }
+
+    func refreshHeading() { header.heading = heading }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil
+        ))
+    }
+
+    override func mouseEntered(with event: NSEvent) { header.isHovered = true }
+    override func mouseExited(with event: NSEvent) { header.isHovered = false }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -53,7 +92,10 @@ final class PanelView: NSView {
     /// Set when this session has more than one panel. Alone, a panel has the
     /// keyboard by definition and an edge would only be decoration.
     var isOneOfSeveral = false {
-        didSet { if oldValue != isOneOfSeveral { updateEdge() } }
+        didSet {
+            header.isOneOfSeveral = isOneOfSeveral
+            if oldValue != isOneOfSeveral { updateEdge() }
+        }
     }
 
     private func updateEdge() {
@@ -94,7 +136,8 @@ final class PanelView: NSView {
         let width = min(FindBar.size.width, bounds.width - 16)
         findBar?.frame = NSRect(
             x: bounds.width - width - 8,
-            y: bounds.height - FindBar.size.height - 8 - (terminal != nil ? 0 : BrowserView.barHeight),
+            y: bounds.height - FindBar.size.height - 8 - PanelHeader.height
+                - (browser != nil || project != nil ? BrowserView.barHeight : 0),
             width: width, height: FindBar.size.height
         )
     }
@@ -162,8 +205,18 @@ final class SplitNodeView: NSView {
         }
     }
 
+    /// The half that has all of the space while a panel in it is expanded.
+    var zoomed: NSView? {
+        didSet {
+            first.isHidden = zoomed != nil && zoomed !== first
+            second.isHidden = zoomed != nil && zoomed !== second
+            needsLayout = true
+        }
+    }
+
     override func layout() {
         super.layout()
+        if let zoomed { return zoomed.frame = bounds }
         let b = bounds
         let g = gutter
         if axis == .horizontal {
@@ -185,12 +238,12 @@ final class SplitNodeView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        if dividerRect.contains(local) { return self }
+        if zoomed == nil, dividerRect.contains(local) { return self }
         return super.hitTest(point)
     }
 
     override func resetCursorRects() {
-        addCursorRect(dividerRect, cursor: axis == .horizontal ? .resizeLeftRight : .resizeUpDown)
+        if zoomed == nil { addCursorRect(dividerRect, cursor: axis == .horizontal ? .resizeLeftRight : .resizeUpDown) }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -226,6 +279,12 @@ enum Animator {
     /// leave a trail of half-drawn prompts.
     private(set) static var running = 0
 
+    private static var waiting: [() -> Void] = []
+    /// Call this once nothing is moving.
+    static func whenStill(_ action: @escaping () -> Void) {
+        if running == 0 { action() } else { waiting.append(action) }
+    }
+
     static func run(
         duration: TimeInterval,
         _ step: @escaping (CGFloat) -> Void,
@@ -246,6 +305,10 @@ enum Animator {
             running -= 1
             step(1)
             completion()
+            guard running == 0 else { return }
+            let ready = waiting
+            waiting = []
+            ready.forEach { $0() }
         }
         RunLoop.main.add(timer, forMode: .common)
         step(0)

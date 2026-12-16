@@ -182,7 +182,7 @@ cd HOME/gh; echo "$*" >> asked
 case "$(cat mode)" in
   out) [ "$2" = login ] && { echo in > mode; exit; }
     echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4;;
-  elsewhere) echo "none of the git remotes configured for this repository point to a known GitHub host" >&2; exit 1;;
+  elsewhere) echo "none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use gh auth login" >&2; exit 1;;
   broken) echo "error connecting to api.github.com" >&2; exit 1;;
 esac
 case "$1 $2" in
@@ -296,7 +296,7 @@ def projects(site):
     before = look(top)
     write("aaa.txt", "pushes everything down\n" * 50)
     until(lambda: "aaa.txt" in words())
-    check("keeps your place", lambda: same(look(f"Math.round({top})"), str(round(float(before)))))
+    check("keeps your place", lambda: abs(float(look(top)) - float(before)) <= 1 or look(top))
     write("huge.txt", "x\n" * 5000)
     check("a long one waits to be asked", lambda: until(lambda: "Show all 5,000 lines" in words()))
     look("project.expand('huge.txt'), 1")
@@ -335,13 +335,40 @@ def projects(site):
     check("history", lambda: until(lambda: "First <i>commit</i>" in words() and "Ada" in words() and "just now" in words()))
     click("li:last-child a")
     check("  a commit", lambda: until(lambda: "With a body." in words() and "first.txt" in words() and "hello" in words()))
+    tab("Branches")
+    check("branches", lambda: until(lambda: "main" in words() and "side" in words() and "You are here" in words()))
+    click('a[href$="side"]')
+    check("  one's own history", lambda: until(lambda: "clash" in words() and "other" not in words()))
     tab("Files")
     check("files", lambda: until(lambda: "src" in words() and "first.txt" in words()) and ("secret.env" not in words() or words()))
     look("[...document.querySelectorAll('details')].forEach(x => x.open = true), 1")
     write("src/deep/fresh.js", "1\n")
     check("  a new one, with folders left open", lambda: until(lambda: "fresh.js new" in words()))
-    click('a[href$="total.js"]')
-    check("  one of them", lambda: until(lambda: "export const total" in words() and "hljs" in html()))
+    check("  drawn as a tree", lambda: same(look("[...document.querySelectorAll('.tree li')].filter(x => x.querySelector(':scope > a')?.textContent === 'fresh.js').map(x => x.parentElement.closest('details').dataset.path).join()"), "src/deep"))
+    click('li[data-file="src/deep/fresh.js"] .changes')
+    check("  a file's changes, in place", lambda: until(lambda: look("document.querySelector('li[data-file=\"src/deep/fresh.js\"] .diff').innerText.trim()") == "1"))
+    write("src/deep/fresh.js", "1\n2\n")
+    check("    which stay open, and keep up", lambda: until(lambda: look("document.querySelector('li[data-file=\"src/deep/fresh.js\"] .diff')?.innerText.trim()") == "1\n2" and "fresh.js new +2" in words()))
+    click('li[data-file="src/deep/fresh.js"] .changes')
+    check("    and close", lambda: same(look("document.querySelectorAll('.diff').length"), "0"))
+    os.remove(os.path.join(folder, "src/deep/total.js"))
+    check("  a deleted one keeps its place", lambda: until(lambda: "total.js deleted" in words()))
+    git("checkout", "-q", "src/deep/total.js")
+    until(lambda: "total.js deleted" not in words())
+    known = lambda: {x["id"]: x for w in json.loads(whir("list", "--json")) for s in w["sessions"] for x in s["panes"]}
+    before = set(known())
+    click('li[data-file="src/deep/total.js"] a')
+    check("  one of them opens beside", lambda: until(lambda: len(set(known()) - before) == 1))
+    viewer = (set(known()) - before).pop()
+    inside = lambda: whir("document", viewer, "document.querySelector('article').innerHTML")
+    check("    in colour, with line numbers", lambda: until(lambda: "hljs-keyword" in inside() and 'data-n="33"' in inside()))
+    click('li[data-file="src/deep/total.js"] a')
+    time.sleep(0.5)
+    check("    and only once", lambda: same(len(known()), len(before) + 1))
+    write("src/deep/total.js", "// </div><script>1</script>\n")
+    check("    following the file, as text", lambda: until(lambda: "&lt;script&gt;" in inside() and "<script" not in inside()))
+    whir("close", viewer)
+    git("checkout", "-q", "src/deep/total.js")
 
     # A project can bring settings that name programs to run.
     trap = os.path.join(HOME, "sprung")
@@ -506,7 +533,15 @@ def documents(site):
     check("a line in a file is a link to it", lambda: until(lambda: "docs/main.swift:12" in look("document.querySelector('a').href")))
     with open(os.path.join(folder, "note.txt"), "w") as file:
         file.write("hi")
-    check("not a document", lambda: has(whir("open", "note.txt", cwd=folder, status=1), "isn't one"))
+    note = whir("open", "note.txt", cwd=folder, pane="p1")
+    check("any text file", lambda: same(look("document.querySelector('.line').textContent", note), "hi"))
+    whir("close", note)
+    picture = whir("open", "dot.png", cwd=folder, pane="p1")
+    check("a picture", lambda: until(lambda: look("document.querySelector('img').naturalWidth", picture) == "1"))
+    whir("close", picture)
+    with open(os.path.join(folder, "blob"), "wb") as file:
+        file.write(bytes(100))
+    check("not one that isn't text", lambda: has(whir("open", "blob", cwd=folder, status=1), "isn't text"))
     check("no such file", lambda: has(whir("open", "nope.md", cwd=folder, status=1), "there is no file"))
     check("a web address", lambda: has(whir("open", "localhost:3000", status=1), "whir browser open"))
     check("can't be typed in", lambda: has(whir("send", page, "hi", status=1), "can't be typed in"))

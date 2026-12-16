@@ -86,7 +86,9 @@ or a review, put it in a Markdown file and show it to them:
 whir open plan.md                        # opens beside you; prints its name
 ```
 
-It is formatted, and it follows the file: edit the file and the page changes,
+Any other text file opens as code, with line numbers, and a picture as itself.
+
+Markdown is formatted, and it follows the file: edit the file and the page changes,
 without losing their place. Opening it again finds the same pane. Links to other
 Markdown files work, and so do pictures on this Mac. Pictures on the web become
 links, raw HTML is limited, and scripts never run.
@@ -105,8 +107,8 @@ whir diff main                           # everything since the branch left main
 
 It opens beside you, prints the pane's name, and keeps up as files change.
 Asking again finds the same pane. It is only for looking, and only for them: use
-`git diff` yourself. The pane also has the project's files, history and pull
-requests, which the person can click through.
+`git diff` yourself. The pane also has the project's files, history, branches
+and pull requests, which the person can click through.
 
 ## Browser
 

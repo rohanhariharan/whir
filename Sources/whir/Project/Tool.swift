@@ -61,7 +61,7 @@ struct Tool {
         for key in environment.keys where key.hasPrefix("GIT_") && key != "GIT_SSH_COMMAND" { environment[key] = nil }
         environment.merge([
             // Only ever look: no lock that would make your own commit fail.
-            "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat", "GH_PAGER": "cat",
+            "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat", "GH_PAGER": "cat",
             "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1", "LC_ALL": "en_US.UTF-8",
             "PATH": Self.folders.joined(separator: ":"),
         ]) { $1 }

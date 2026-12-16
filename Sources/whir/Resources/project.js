@@ -237,23 +237,38 @@
     return code(file)
   }
 
+  /** How many lines came and went, where that can be told. */
+  function size(files) {
+    const sum = (kind) => files.reduce((n, x) => n + x.hunks.reduce((m, y) => m + y.lines.filter((z) => z.kind === kind).length, 0), 0)
+    return amount(sum("add"), sum("del"))
+  }
+  function amount(added, removed) {
+    const parts = [added && h("span", { class: "good" }, `+${added.toLocaleString()}`), removed && h("span", { class: "bad" }, `−${removed.toLocaleString()}`)].filter(Boolean)
+    return parts.length ? h("span", { class: "amount" }, parts.flatMap((x, n) => (n ? [" ", x] : [x]))) : null
+  }
+  const about = (file) => [
+    file.state && [" ", h("span", { class: "state " + file.state }, file.state)],
+    file.staged && [" ", h("span", { class: "state" }, file.staged)],
+    " ", size([file]),
+  ]
+
   function changed(files, isCut) {
     held.clear()
     const blocks = []
     if (files.length > 1) {
       blocks.push(block("list", () => h("ul", { class: "jump" }, files.map((file) =>
-        h("li", {}, h("a", { href: act("jump", file.path) }, title(file.path)), file.state && [" ", h("span", { class: "state " + file.state }, file.state)]))),
-      JSON.stringify(files.map((x) => [x.path, x.state]))))
+        h("li", {}, h("a", { href: act("jump", file.path) }, title(file.path)), about(file)))),
+      JSON.stringify(files.map((x) => [x.path, x.state, x.staged, size([x])?.textContent]))))
     }
     let budget = 12000
     for (const file of files) {
-      const size = file.hunks.reduce((sum, x) => sum + x.lines.length, 0)
-      const isHeld = size > tooLong || (budget -= size) < 0
+      const length = file.hunks.reduce((sum, x) => sum + x.lines.length, 0)
+      const isHeld = length > tooLong || (budget -= length) < 0
       if (isHeld) held.set(file.path, file)
       blocks.push(block("file:" + file.path, () => h("details", { class: "file", open: file.state !== "deleted" },
         h("summary", {}, h("span", { class: "name" }, title(file.path)),
-          file.state && [" ", h("span", { class: "state " + file.state }, file.from ? `renamed from ${file.from}` : file.state)]),
-        isHeld ? note(h("a", { href: act("expand", file.path) }, `Show all ${size.toLocaleString()} lines`)) : contents(file)),
+          file.state && [" ", h("span", { class: "state " + file.state }, file.from ? `renamed from ${file.from}` : file.state)], files.length === 1 && [" ", size([file])]),
+        isHeld ? note(h("a", { href: act("expand", file.path) }, `Show all ${length.toLocaleString()} lines`)) : contents(file)),
       file.raw + file.state + isHeld))
     }
     if (isCut) blocks.push(block("cut", () => note("There is more than can be shown here.")))
@@ -274,40 +289,85 @@
   const row = (link, name, ...about) => h("li", {}, h("a", { href: link }, name), h("div", { class: "about" }, about))
   const apart = (words) => words.filter(Boolean).flatMap((x, n) => (n ? [" · ", x] : [x]))
 
-  function checks(list = []) {
-    const states = list.map((x) => ({
-      name: x.name ?? x.context ?? "check",
-      state: x.conclusion || x.state || x.status || "",
-    }))
-    const bad = states.filter((x) => ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(x.state))
-    if (bad.length) return h("span", { class: "bad" }, "Failing: " + bad.map((x) => x.name).join(", "))
-    if (!states.length) return null
-    const isDone = states.every((x) => ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(x.state))
-    return isDone ? h("span", { class: "good" }, "Checks passed") : h("span", { class: "busy" }, "Checks running")
+  function outcomes(list) {
+    const bad = ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"], good = ["SUCCESS", "NEUTRAL"]
+    return (list ?? []).map((x) => {
+      const state = x.conclusion || x.state || x.status || ""
+      return { name: x.name ?? x.context ?? "check", word: bad.includes(state) ? "failed" : good.includes(state) ? "passed" : state === "SKIPPED" ? "skipped" : "running" }
+    })
   }
+  function checks(list) {
+    const all = outcomes(list), failed = all.filter((x) => x.word === "failed")
+    if (failed.length) return h("span", { class: "bad" }, "Failing: " + failed.map((x) => x.name).join(", "))
+    if (!all.length) return null
+    return all.some((x) => x.word === "running") ? h("span", { class: "busy" }, "Checks running") : h("span", { class: "good" }, "Checks passed")
+  }
+  /** The branches and tags at a commit. */
+  const names = (refs) => refs.length ? h("span", { class: "refs" }, refs.map((x) => x.replace(/^HEAD -> /, "").replace(/^tag: /, "tag ")).join(", ")) : null
   const review = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested" }
   const person = (x) => x?.name || x?.login || "someone"
+
+  // ------------------------------------------------------------ the tree
+
+  /** Folders you opened or closed, and files whose changes you asked for. */
+  const folds = new Map(), shownDiffs = new Set()
+  document.addEventListener("toggle", (event) => {
+    const path = event.target.dataset?.path
+    if (path) folds.set(path, event.target.open)
+  }, true)
+
+  function diff(file) {
+    const size = file.hunks.reduce((sum, x) => sum + x.lines.length, 0)
+    return h("div", { class: "file diff" }, size > tooLong
+      ? note(h("a", { href: act("expand", file.path) }, `Show all ${size.toLocaleString()} lines`)) : contents(file))
+  }
+
+  function filesOf({ patch, untracked, conflicts, staged = {} }) {
+    const clash = new Set(conflicts)
+    const files = [...parse(patch), ...untracked.map(added)]
+    for (const file of files) {
+      file.staged = Object.hasOwn(staged, file.path) && staged[file.path]
+      if (clash.has(file.path)) file.state = "conflict"
+    }
+    return files.sort((a, b) => clash.has(b.path) - clash.has(a.path) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  }
 
   // ------------------------------------------------------------ screens
 
   const screens = {
-    changes({ patch, untracked, conflicts, branch, base, isCut }) {
-      const clash = new Set(conflicts)
-      const files = [...parse(patch), ...untracked.map(added)]
-      for (const file of files) if (clash.has(file.path)) file.state = "conflict"
-      files.sort((a, b) => clash.has(b.path) - clash.has(a.path) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-      const heading = block("about", () => note(
-        base ? [files.length ? "Changed since " : "Nothing has changed since ", h("strong", {}, base), ". ", h("a", { href: act("base") }, "Only what isn’t committed")]
-          : files.length ? ["Not committed yet", branch && " on ", branch && h("strong", {}, branch)]
-            : ["Everything is committed", branch && " on ", branch && h("strong", {}, branch), ". ", h("a", { href: act("commit", "HEAD") }, "See the last commit")],
-      ), [base, branch, !files.length].join("\0"))
-      return [heading, ...changed(files, isCut)]
+    changes(data) {
+      const { base, branch, upstream, ahead, behind, operation, last, stashes, isCut } = data
+      const files = filesOf(data)
+      const where = !base && upstream && (!ahead && !behind ? `level with ${upstream}`
+        : [ahead && `${ahead} to push to`, behind && `${behind} to pull from`].filter(Boolean).join(" and ") + " " + upstream)
+      return [
+        block("about", () => note(
+          base ? [files.length ? "Changed since " : "Nothing has changed since ", h("strong", {}, base), ". ", h("a", { href: act("base") }, "Only what isn’t committed")]
+            : [files.length ? "Not committed yet" : "Everything is committed", branch && " on ", branch && h("strong", {}, branch)],
+          files.length > 0 && [" ", size(files)], where && [" · ", where],
+        ), [base, branch, !files.length, size(files)?.textContent, where].join("\0")),
+        ...(operation ? [block("operation", () => note(h("span", { class: "busy" }, `${operation} in progress`),
+          data.conflicts.length > 0 && ". Fix the conflicts below to go on."), operation + data.conflicts.length)] : []),
+        ...(last && !base ? [block("last", () => note("Last commit: ",
+          h("a", { href: act("commit", last.id) }, last.message.split("\n")[0] || "(no message)"), " · ", last.author, " · ", ago(last.time)), last.id + ago(last.time))] : []),
+        ...changed(files, isCut),
+        ...(stashes.length && !base ? [
+          block("stash-name", () => h("h2", {}, "Stashed")),
+          block("stashes", () => h("ul", { class: "rows" }, stashes.map((x) => row(act("commit", x.id), x.message.split("\n")[0], ago(x.time)))),
+            stashes.map((x) => x.id + ago(x.time)).join()),
+        ] : []),
+      ]
     },
 
-    files({ paths, changed, added, isCut }) {
-      const state = new Map([...changed.map((x) => [x, "changed"]), ...added.map((x) => [x, "new"])])
+    files({ name: project, paths, changes, isCut }) {
+      const files = new Map(filesOf(changes).map((x) => [x.path, x]))
+      held.clear()
+      for (const file of files.values()) held.set(file.path, file)
+      // Deleted files still have a place, and changes to see.
+      const all = [...new Set([...paths, ...files.keys()])]
+      if (!all.length) return [block("none", () => note("No files yet."))]
       const root = { folders: new Map(), files: [] }
-      for (const path of paths) {
+      for (const path of all) {
         const parts = path.split("/")
         const name = parts.pop()
         let at = root
@@ -318,59 +378,79 @@
         if (name) at.files.push([name, path])
       }
       const touched = new Set()
-      for (const path of state.keys()) for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) touched.add(path.slice(0, at))
-      const open = new Set([...document.querySelectorAll(".tree details[open]")].map((x) => x.dataset.path))
+      for (const path of files.keys()) for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) touched.add(path.slice(0, at))
+      const isSmall = all.length <= 300
       const order = new Intl.Collator("en", { numeric: true }).compare
-      const draw = (node, prefix) => h("ul", {},
-        [...node.folders].sort(([a], [b]) => order(a, b)).map(([name, inner]) => {
+      const draw = (node, prefix) => h("ul", {}, [
+        ...[...node.folders].map(([name, inner]) => [name, () => {
           const path = prefix + name
-          return h("li", {}, h("details", { "data-path": path, open: open.has(path) },
+          return h("li", {}, h("details", { "data-path": path, open: folds.get(path) ?? (isSmall || touched.has(path)) },
             h("summary", { class: touched.has(path) && "touched" }, name), draw(inner, path + "/")))
-        }),
-        node.files.sort(([a], [b]) => order(a, b)).map(([name, path]) =>
-          h("li", {}, h("a", { href: act("file", path), class: state.has(path) && "touched" }, name),
-            state.has(path) && [" ", h("span", { class: "state " + state.get(path) }, state.get(path))])))
-      if (!paths.length) return [block("none", () => note("No files yet."))]
+        }]),
+        ...node.files.map(([name, path]) => [name, () => {
+          const file = files.get(path)
+          const isGone = file?.state === "deleted"
+          const link = act(isGone ? "diff" : "file", path)
+          return h("li", { "data-file": path }, h("a", { href: link, class: file && "touched" + (isGone ? " gone" : "") }, name),
+            file && [" ", h("a", { class: "changes", href: act("diff", path), title: "Show what changed" }, about(file).slice(0, 2), " ", size([file]) ?? (file.state ? "" : "changed"))],
+            file && shownDiffs.has(path) && diff(file))
+        }]),
+      ].sort(([a], [b]) => order(a, b)).map(([, make]) => make()))
       return [
-        block("tree", () => h("div", { class: "tree" }, draw(root, "")), JSON.stringify([paths, [...state]])),
+        block("tree", () => h("div", { class: "tree" }, h("div", { class: "root" }, project), draw(root, "")),
+          JSON.stringify([paths, [...files.values()].map((x) => [x.path, x.raw, x.state, x.staged])])),
         ...(isCut ? [block("cut", () => note("There are more files than can be shown here."))] : []),
       ]
     },
 
-    file({ path, text, address }) {
-      const isPicture = /\.(png|jpe?g|gif|webp|svg|heic|ico|bmp|tiff?)$/i.test(path)
-      return [
-        block("name", () => h("h1", { class: "path" }, title(path)), path),
-        block("body", () => {
-          if (isPicture) return h("img", { src: address, alt: path })
-          if (text === undefined) return note("Too big, or not text.")
-          if (!text) return note("Empty.")
-          const lines = colour(text.replace(/\n$/, ""), language(path))
-          const box = h("div", { class: "code" })
-          box.innerHTML = lines.map((html, n) => `<div class="line" data-n="${n + 1}">${html || " "}</div>`).join("")
-          return box
-        }, text ?? ""),
-      ]
+    file({ path, text, address, isPicture }) {
+      return [block("body", () => {
+        if (isPicture) return h("img", { src: address, alt: path })
+        const lines = colour(text.replace(/\n$/, ""), language(path))
+        const box = h("div", { class: "code" })
+        box.innerHTML = lines.map((html, n) => `<div class="line" data-n="${n + 1}">${html || " "}</div>`).join("")
+        return box
+      }, text + address)]
     },
 
-    history({ commits, hasMore }) {
+    history({ commits, hasMore, unpushed, branch }) {
       if (!commits.length) return [block("none", () => note("Nothing has been committed yet."))]
+      const local = new Set(unpushed)
       return [
+        ...(branch ? [block("branch", () => h("h1", {}, branch))] : []),
         block("commits", () => h("ul", { class: "rows" }, commits.map((x) =>
-          row(act("commit", x.id), x.message.split("\n")[0] || "(no message)", apart([x.author, ago(x.time), h("code", {}, x.short)])))),
-        commits.map((x) => x.id + ago(x.time)).join()),
+          row(act("commit", x.id), x.message.split("\n")[0] || "(no message)", apart([
+            names(x.refs), x.author, ago(x.time), h("code", {}, x.short), amount(x.added, x.removed),
+            x.parents.length > 1 && "Merge", local.has(x.id) && h("span", { class: "busy" }, "Not pushed"),
+          ])))),
+        commits.map((x) => x.id + ago(x.time) + x.refs + local.has(x.id)).join()),
         ...(hasMore ? [block("more", () => note(h("a", { href: act("older") }, "Show older commits")))] : []),
       ]
     },
 
-    commit({ short, author, time, message, patch, isCut }) {
+    branches({ branches }) {
+      if (!branches.length) return [block("none", () => note("Nothing has been committed yet."))]
+      return [block("branches", () => h("ul", { class: "rows" }, branches.map((x) =>
+        row(act("branch", x.name), x.name, apart([
+          x.isCurrent && h("span", { class: "good" }, "You are here"), x.subject, x.author, ago(x.time),
+          !x.upstream ? null : x.track === "gone" ? h("span", { class: "bad" }, `${x.upstream} is gone`)
+            : x.track ? h("span", { class: "busy" }, x.track.replace(/ahead (\d+)/, "$1 to push").replace(/behind (\d+)/, "$1 to pull")) : `Level with ${x.upstream}`,
+        ])))), JSON.stringify(branches) + ago(branches[0].time))]
+    },
+
+    commit({ id, author, time, message, parents, refs, patch, isCut }) {
       const [subject, ...rest] = message.trim().split("\n")
       const body = rest.join("\n").trim()
+      const files = parse(patch)
       return [
         block("title", () => h("h1", {}, subject || "(no message)")),
-        block("about", () => note(apart([author, ago(time), h("code", {}, short)]))),
+        block("about", () => note(apart([
+          names(refs), author, `${new Date(time * 1000).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })} (${ago(time)})`, size(files),
+        ]), h("br"), h("code", {}, id), parents.length > 0 && [
+          parents.length > 1 ? " merges " : " after ", parents.map((x, n) => [n > 0 && " and ", h("a", { href: act("commit", x) }, h("code", {}, x.slice(0, 7)))]),
+        ])),
         ...(body ? [block("message", () => h("p", { class: "message" }, body))] : []),
-        ...changed(parse(patch), isCut),
+        ...changed(files, isCut),
       ]
     },
 
@@ -385,22 +465,34 @@
       return groups.flatMap(([name, list], n) => [
         ...(groups.length > 1 ? [block("group:" + n, () => h("h2", {}, name), name)] : []),
         block("pulls:" + n, () => h("ul", { class: "rows" }, list.map((x) => row(act("pull", x.number), x.title, apart([
-          `#${x.number}`, person(x.author), ago(Date.parse(x.updatedAt) / 1000), x.isDraft && "Draft", review[x.reviewDecision],
+          `#${x.number}`, person(x.author), ago(Date.parse(x.updatedAt) / 1000), x.isDraft && "Draft", amount(x.additions, x.deletions), review[x.reviewDecision],
           checks(x.statusCheckRollup),
         ])))), JSON.stringify(list)),
       ])
     },
 
     pull(x) {
+      const files = parse(x.patch ?? "")
+      const reviews = [
+        ...(x.latestReviews ?? []).map((r) => `${person(r.author)} ${{ APPROVED: "approved", CHANGES_REQUESTED: "asked for changes", DISMISSED: "had a review dismissed" }[r.state] ?? "commented"}`),
+        ...(x.reviewRequests ?? []).map((r) => `waiting for ${r.name || r.login || r.slug || "a team"}`),
+      ].join(", ")
+      const results = outcomes(x.statusCheckRollup)
       const state = { MERGED: "Merged", CLOSED: "Closed" }[x.state] ?? (x.isDraft ? "Draft" : null)
       return [
         block("title", () => h("h1", {}, x.title)),
         block("about", () => note(apart([
           `#${x.number}`, person(x.author), h("span", {}, h("code", {}, x.headRefName), " into ", h("code", {}, x.baseRefName)),
-          state, review[x.reviewDecision], checks(x.statusCheckRollup), h("a", { href: x.url }, "Open on GitHub"),
-        ])), JSON.stringify(x.statusCheckRollup)),
+          state, (x.labels ?? []).map((l) => l.name).join(", "), size(files), review[x.reviewDecision],
+          x.mergeable === "CONFLICTING" && h("span", { class: "bad" }, "Has conflicts"), h("a", { href: x.url }, "Open on GitHub"),
+        ]))),
+        ...(reviews ? [block("reviews", () => note("Reviews: ", reviews))] : []),
+        ...(results.length ? [block("checks", () => note("Checks: ", results.flatMap((r, n) => [
+          n > 0 && ", ", h("span", { class: { failed: "bad", passed: "good", running: "busy" }[r.word] }, `${r.name} ${r.word}`)])))] : []),
         ...(x.body?.trim() ? [block("body", () => h("section", { class: "words" }, reader.remote(x.body, x.url)), x.body)] : []),
-        ...changed(parse(x.patch ?? "")),
+        ...((x.comments ?? []).length ? [block("comments", () => h("section", { class: "words" }, h("h2", {}, "Comments"), x.comments.map((c) =>
+          [h("p", { class: "about" }, h("strong", {}, person(c.author)), " · ", ago(Date.parse(c.createdAt) / 1000)), reader.remote(c.body ?? "", x.url)])))] : []),
+        ...changed(files),
         ...(x.patchProblem ? [block("problem", () => note(x.patchProblem))] : []),
       ]
     },
@@ -425,6 +517,8 @@
     return svg
   }
 
+  const entry = (path) => document.querySelector(`li[data-file="${CSS.escape(path)}"]`)
+
   globalThis.project = {
     show(name, data, isUpdate) {
       if (!isUpdate) keys = new WeakMap()
@@ -433,7 +527,16 @@
     },
     expand(path) {
       const file = held.get(path)
-      if (file) document.getElementById("file:" + path)?.querySelector(".note-line")?.replaceWith(contents(file))
+      const place = document.getElementById("file:" + path) ?? entry(path)?.querySelector(".diff")
+      if (file) place?.querySelector(".note-line")?.replaceWith(contents(file))
+    },
+    /** Show or hide a file's changes in the tree. */
+    toggle(path) {
+      const at = entry(path), file = held.get(path)
+      if (!at || !file) return
+      const open = at.querySelector(".diff")
+      open ? shownDiffs.delete(path) : shownDiffs.add(path)
+      open ? open.remove() : at.append(diff(file))
     },
     jump(path) {
       const target = document.getElementById("file:" + path)

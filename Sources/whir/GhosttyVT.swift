@@ -24,6 +24,8 @@ final class GhosttyVT {
     var onAgentReport: ((AgentReport) -> Void)?
     /// The shell is back at a prompt (OSC 133).
     var onPrompt: (() -> Void)?
+    /// A program named its window.
+    var onTitle: ((String) -> Void)?
     /// The shell finished a command, and perhaps said with what exit code.
     var onCommandEnd: ((Int32?) -> Void)?
 
@@ -397,6 +399,11 @@ final class GhosttyVT {
             GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT,
             unsafeBitCast(ghosttyPromptCallback, to: UnsafeRawPointer.self)
         )
+        ghostty_terminal_set(
+            terminal,
+            GHOSTTY_TERMINAL_OPT_TITLE_CHANGED,
+            unsafeBitCast(ghosttyTitleCallback, to: UnsafeRawPointer.self)
+        )
     }
 
 }
@@ -435,6 +442,16 @@ private let ghosttyStatusCallback: @convention(c) (
     object.onAgentReport?(AgentReport(
         id: copy(report.id), state: state, message: copy(report.message), title: copy(report.title)
     ))
+}
+
+private let ghosttyTitleCallback: @convention(c) (GhosttyTerminal?, UnsafeMutableRawPointer?) -> Void = { terminal, userdata in
+    guard let terminal, let userdata else { return }
+    var title = GhosttyString()
+    guard ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_TITLE, &title) == GHOSTTY_SUCCESS else { return }
+    // Borrowed until the next title. One line, and no longer than could show.
+    let text = title.ptr.map { String(decoding: UnsafeBufferPointer(start: $0, count: min(title.len, 1000)), as: UTF8.self) } ?? ""
+    let clean = String(text.unicodeScalars.filter { $0.properties.generalCategory != .control && $0.properties.generalCategory != .format })
+    Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue().onTitle?(clean.trimmingCharacters(in: .whitespaces))
 }
 
 private let ghosttyPromptCallback: @convention(c) (

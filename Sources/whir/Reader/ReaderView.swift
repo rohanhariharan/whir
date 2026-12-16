@@ -1,7 +1,9 @@
 import AppKit
+import UniformTypeIdentifiers
 
-/// A Markdown file in a panel, to read while an agent writes it. The file is
-/// watched, so it always shows what is on disk.
+/// A file in a panel, to read while an agent writes it: Markdown set as a
+/// document, anything else as code with line numbers. The file is watched, so
+/// it always shows what is on disk.
 final class ReaderView: NSView, PaneContent {
     var onFocus: (() -> Void)?
     var onExit: (() -> Void)?
@@ -14,11 +16,13 @@ final class ReaderView: NSView, PaneContent {
     private(set) var problem: String?
     let workingDirectory: String?
 
-    let page = QuietPage(scripts: ["markdown", "reader"], styles: ["reader"])
+    let page: QuietPage
+    /// Shown as it is written, not set as a document. Links in a document lead
+    /// only to others, so this never changes.
+    private let isCode: Bool
     var web: PageView { page.web }
     private let back = ChromeButton(symbol: "chevron.left", label: "Back (⌘[)")
     private let forward = ChromeButton(symbol: "chevron.right", label: "Forward (⌘])")
-    private let path = NSTextField(labelWithString: "")
     private let notice = NSTextField(wrappingLabelWithString: "")
 
     private struct Visit {
@@ -34,7 +38,13 @@ final class ReaderView: NSView, PaneContent {
     private var timer: Timer?
     private var needle = ""
 
-    private static let sizeLimit = 8 * 1024 * 1024
+    private static func limit(_ url: URL) -> (bytes: Int, name: String) {
+        reads(url) ? (8 << 20, "8 MB") : (2 << 20, "2 MB")
+    }
+    /// What PictureFiles gives out.
+    private static func isPicture(_ url: URL) -> Bool {
+        UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
+    }
 
     static let extensions = ["md", "markdown", "mdown", "mkd", "mdx"]
     static func reads(_ url: URL) -> Bool { url.isFileURL && extensions.contains(url.pathExtension.lowercased()) }
@@ -42,6 +52,10 @@ final class ReaderView: NSView, PaneContent {
     init(file: URL, directory: String?) {
         self.file = file
         workingDirectory = directory
+        isCode = !Self.reads(file)
+        page = isCode
+            ? QuietPage(scripts: ["markdown", "reader", "project"], styles: ["reader", "project"])
+            : QuietPage(scripts: ["markdown", "reader"], styles: ["reader"])
         history = [Visit(file: file)]
         super.init(frame: .zero)
         wantsLayer = true
@@ -54,12 +68,9 @@ final class ReaderView: NSView, PaneContent {
         web.onFocus = { [weak self] in self?.onFocus?() }
         back.onClick = { [weak self] in self?.goBack() }
         forward.onClick = { [weak self] in self?.goForward() }
-        path.font = .systemFont(ofSize: 12.5)
-        path.lineBreakMode = .byTruncatingHead
-        path.isSelectable = false
         notice.alignment = .center
         notice.isHidden = true
-        for view in [back, forward, path, web, notice] as [NSView] { addSubview(view) }
+        for view in [back, forward, web, notice] as [NSView] { addSubview(view) }
 
         refreshBar()
         paint()
@@ -96,9 +107,13 @@ final class ReaderView: NSView, PaneContent {
         guard let stamp = Stamp(file) else {
             throw CommandError("there is no file at \(file.path)")
         }
-        guard stamp.size <= sizeLimit else { throw CommandError("\(file.lastPathComponent) is too big to show (over 8 MB)") }
-        do { return String(decoding: try Data(contentsOf: file), as: UTF8.self) }
+        if isPicture(file) { return "" }
+        let limit = limit(file), data: Data
+        guard stamp.size <= limit.bytes else { throw CommandError("\(file.lastPathComponent) is too big to show (over \(limit.name))") }
+        do { data = try Data(contentsOf: file) }
         catch { throw CommandError("could not read \(file.path): \(error.localizedDescription)") }
+        guard !data.prefix(8000).contains(0) else { throw CommandError("\(file.lastPathComponent) isn't text") }
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// Show what is on disk, if that isn't what is on the page.
@@ -130,14 +145,22 @@ final class ReaderView: NSView, PaneContent {
     private var wasEmpty = false
 
     private func put(_ text: String, isUpdate: Bool) {
-        if isUpdate, shown?.text == text { return }
+        let isPicture = Self.isPicture(file)
+        if isUpdate, shown?.text == text, !isPicture { return }
         shown = (file, text)
-        show(notice: text.allSatisfy(\.isWhitespace) ? "This file is empty." : nil)
+        show(notice: !isPicture && text.allSatisfy(\.isWhitespace) ? "This file is empty." : nil)
         let position = history[index].position
         let target = fragment
         fragment = nil
         let shownFile = file
-        page.run("reader.show(text, address, isUpdate)", ["text": text, "address": QuietPage.address(of: file.path), "isUpdate": isUpdate]) { [weak self] _ in
+        var address = QuietPage.address(of: file.path)
+        // A new address, or WebKit would keep the old picture.
+        if isPicture, let stamp { address += "?\(stamp.seconds).\(stamp.nanoseconds)" }
+        let show = isCode
+            ? "project.show('file', { path, text, address, isPicture }, isUpdate)" : "reader.show(text, address, isUpdate)"
+        page.run(show, [
+            "path": file.lastPathComponent, "text": text, "address": address, "isPicture": isPicture, "isUpdate": isUpdate,
+        ]) { [weak self] _ in
             guard let self, self.file == shownFile else { return }
             if let target { self.page.run("return reader.go(target)", ["target": target]) }
             else if !isUpdate, position > 0 { self.page.run("reader.restore(y)", ["y": position]) }
@@ -253,15 +276,10 @@ final class ReaderView: NSView, PaneContent {
 
     override func layout() {
         super.layout()
-        let bar = BrowserView.barHeight, size = ChromeButton.size
-        var x: CGFloat = 14
-        if !back.isHidden {
-            back.frame = NSRect(x: 8, y: (bar - size) / 2, width: size, height: size)
-            forward.frame = NSRect(x: 10 + size, y: (bar - size) / 2, width: size, height: size)
-            x = 18 + size * 2
-        }
-        let height = ceil(path.intrinsicContentSize.height)
-        path.frame = NSRect(x: x, y: ((bar - height) / 2).rounded(), width: max(0, bounds.width - x - 14), height: height)
+        // Nowhere to go back to, nothing to show.
+        let size = ChromeButton.size, bar = back.isHidden ? 0 : size + 8
+        back.frame = NSRect(x: 8, y: 2, width: size, height: size)
+        forward.frame = NSRect(x: 10 + size, y: 2, width: size, height: size)
         web.frame = NSRect(x: 0, y: bar, width: bounds.width, height: max(0, bounds.height - bar))
         let width = min(420, bounds.width - 48)
         notice.frame = NSRect(
@@ -278,7 +296,6 @@ final class ReaderView: NSView, PaneContent {
     private func paint() {
         layer?.backgroundColor = Theme.current.pane.cgColor
         web.underPageBackgroundColor = Theme.current.pane
-        path.textColor = Theme.current.secondary
         notice.textColor = Theme.current.secondary
     }
 
@@ -287,9 +304,6 @@ final class ReaderView: NSView, PaneContent {
         forward.isHidden = back.isHidden
         back.isEnabled = canGoBack
         forward.isEnabled = canGoForward
-        let name = (file.path as NSString).abbreviatingWithTildeInPath
-        path.stringValue = problem == "deleted" ? "\(name) (deleted)" : name
-        path.toolTip = file.path
         needsLayout = true
     }
 

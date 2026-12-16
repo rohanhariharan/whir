@@ -7,7 +7,7 @@ import WebKit
 /// changes the project.
 final class ProjectView: NSView, PaneContent {
     enum Tab: String, CaseIterable {
-        case changes = "Changes", files = "Files", history = "History", pulls = "Pull Requests"
+        case changes = "Changes", files = "Files", history = "History", branches = "Branches", pulls = "Pull Requests"
     }
 
     /// Whether a folder is in this project, as far as we know yet.
@@ -24,7 +24,7 @@ final class ProjectView: NSView, PaneContent {
     }
 
     private enum Screen: Equatable {
-        case tab(Tab), commit(String), file(String), pull(Int)
+        case tab(Tab), commit(String), branch(String), pull(Int)
     }
 
     var onFocus: (() -> Void)?
@@ -32,6 +32,8 @@ final class ProjectView: NSView, PaneContent {
     var onSearch: ((_ current: Int?, _ total: Int) -> Void)?
     /// A web page or a document was asked for.
     var onOpenPage: ((URL) -> Void)?
+    /// A file of the project was chosen.
+    var onOpenFile: ((URL) -> Void)?
     /// Run this in a terminal of its own.
     var onRun: ((String) -> Void)?
 
@@ -132,11 +134,12 @@ final class ProjectView: NSView, PaneContent {
 
     private func read(_ screen: Screen, from repository: Repository) async throws -> Page {
         switch screen {
-        case .tab(.changes): return Page(name: "changes", data: try await repository.changes(since: base))
+        case .tab(.changes): return Page(name: "changes", data: try await repository.overview(since: base))
         case .tab(.files): return Page(name: "files", data: try await repository.files())
         case .tab(.history): return Page(name: "history", data: try await repository.history(count: commitCount))
+        case .tab(.branches): return Page(name: "branches", data: try await repository.branches())
+        case let .branch(name): return Page(name: "history", data: try await repository.history(of: name, count: commitCount))
         case let .commit(id): return Page(name: "commit", data: try await repository.show(commit: id))
-        case let .file(path): return Page(name: "file", data: try repository.file(path))
         case .tab(.pulls): return await github { Page(name: "pulls", data: try await GitHub.pulls(in: repository.root)) }
         case let .pull(number): return await github { Page(name: "pull", data: try await GitHub.pull(number, in: repository.root)) }
         }
@@ -256,8 +259,10 @@ final class ProjectView: NSView, PaneContent {
         case "pull": if let number = Int(value) { go(to: .pull(number)) }
         case "file":
             guard let root = repository?.root else { return }
-            let file = URL(fileURLWithPath: root).appendingPathComponent(value)
-            if ReaderView.reads(file) { onOpenPage?(file) } else { go(to: .file(value)) }
+            let file = URL(fileURLWithPath: root).appendingPathComponent(value).standardizedFileURL
+            if FileManager.default.fileExists(atPath: file.path) { onOpenFile?(file) } else { NSSound.beep() }
+        case "diff": page.run("project.toggle(path)", ["path": value])
+        case "branch": go(to: .branch(value))
         case "base": compare(with: nil)
         case "older": commitCount += 200; refresh()
         case "login": authenticate()

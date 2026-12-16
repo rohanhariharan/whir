@@ -13,9 +13,10 @@ enum GitHub {
         let output = await gh.run(arguments, in: folder)
         if output.status == 0 { return output.data }
         let error = output.error
+        // This one suggests signing in too, which wouldn't help.
+        if error.contains("no git remotes") || error.contains("none of the git remotes") { throw Problem.notOnGitHub }
         // 4 is how gh says it needs an account.
         if output.status == 4 || error.contains("gh auth login") || error.contains("HTTP 401") { throw Problem.signedOut }
-        if error.contains("no git remotes") || error.contains("none of the git remotes") { throw Problem.notOnGitHub }
         throw Problem.other(error.isEmpty ? "gh didn't answer." : error)
     }
 
@@ -31,7 +32,7 @@ enum GitHub {
         async let me = run(["api", "user", "--jq", ".login"], in: folder)
         let list = try json(await run([
             "pr", "list", "--limit", "50", "--json",
-            "number,title,author,headRefName,isDraft,reviewDecision,statusCheckRollup,updatedAt,reviewRequests",
+            "number,title,author,headRefName,isDraft,reviewDecision,statusCheckRollup,updatedAt,reviewRequests,additions,deletions",
         ], in: folder))
         let login = (try? await me).map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
         return ["pulls": list, "me": login ?? ""]
@@ -41,7 +42,7 @@ enum GitHub {
         async let diff = run(["pr", "diff", "\(number)", "--color", "never"], in: folder)
         var pull = try json(await run([
             "pr", "view", "\(number)", "--json",
-            "number,title,body,author,url,headRefName,baseRefName,state,isDraft,reviewDecision,statusCheckRollup,updatedAt",
+            "number,title,body,author,url,headRefName,baseRefName,state,isDraft,reviewDecision,statusCheckRollup,updatedAt,latestReviews,reviewRequests,mergeable,labels,comments",
         ], in: folder)) as? [String: Any] ?? [:]
         // GitHub won't send a diff that is too long. The rest is still of use.
         do { pull["patch"] = String(decoding: try await diff, as: UTF8.self) }

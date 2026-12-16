@@ -3,7 +3,9 @@ h1 { margin: 10px 0 4px; font-size: 1.45em; }
 h1.path { font-size: 1em; font-weight: 400; margin-bottom: 12px; }
 h2 { margin: 22px 0 6px; font-size: 1em; }
 .note-line { margin: 6px 0 14px; color: var(--secondary); }
+.note-line code { padding: 0; background: none; }
 .note-line strong { color: var(--ink); font-weight: 500; }
+#about:has(+ #last) { margin-bottom: 0; }
 .message { white-space: pre-wrap; margin: 0 0 18px; }
 .words { margin: 4px 0 22px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .words > :is(h1, h2, h3) { font-size: 1.1em; margin: 1.2em 0 0.4em; }
@@ -57,6 +59,7 @@ summary::marker { color: var(--tertiary); }
 .line mark { color: inherit; }
 .add mark { background: color-mix(in srgb, var(--green) 34%, transparent); }
 .del mark { background: color-mix(in srgb, var(--red) 34%, transparent); }
+html.file article { max-width: none; padding-top: 0; }
 html.file .code { margin: 0 -16px; }
 
 /* --------------------------------------------------------------- lists */
@@ -66,17 +69,32 @@ ul.rows li { margin: 0; padding: 9px 0; border-bottom: 1px solid var(--line); ov
 ul.rows li:last-child { border-bottom: 0; }
 ul.rows a { color: inherit; text-decoration: none; font-weight: 500; }
 ul.rows a:hover { text-decoration: underline; }
+
+.amount { white-space: nowrap; margin-left: 4px; font-variant-numeric: tabular-nums; }
+.refs { color: var(--accent); }
 .about { color: var(--secondary); font-size: 0.93em; }
 .about code { padding: 0; background: none; }
 
-.tree ul { margin: 0; padding: 0 0 0 16px; list-style: none; }
-.tree > ul { padding: 0; }
+.tree { font: 12.5px/1.5 ui-monospace, Menlo, monospace; }
+.tree ul { margin: 0; padding: 0; list-style: none; }
 .tree :is(li, details) { margin: 0; }
-.tree summary, .tree li > a { display: inline-block; padding: 2px 0; color: inherit; font-weight: 400; text-decoration: none; cursor: default; }
-.tree summary { display: list-item; }
-.tree li > a { padding-left: 15px; }
-.tree li > a:hover { text-decoration: underline; }
+.tree li { display: flow-root; position: relative; padding-left: 26px; overflow-wrap: anywhere; }
+/* The branches: a trunk down the side, and an arm to each name. */
+.tree li::before, .tree li::after { content: ""; position: absolute; left: 7px; background: var(--branch); }
+.tree li::before { top: 0; bottom: 0; width: 1px; }
+.tree li:last-child::before { bottom: auto; height: 12px; }
+.tree li::after { top: 12px; width: 14px; height: 1px; }
+.tree { --branch: color-mix(in srgb, var(--tertiary) 65%, var(--pane)); }
+.tree .root, .tree summary { font-weight: 600; }
+.tree summary, .tree .root, .tree li > a:first-child { display: inline-block; padding: 3px 0; color: inherit; text-decoration: none; cursor: default; }
+.tree summary { display: block; width: fit-content; }
+.tree details:not([open]) > summary::after { content: " …"; color: var(--tertiary); }
+.tree :is(summary, li > a):hover { text-decoration: underline; }
 .tree .touched { color: var(--yellow); }
+.tree .gone { text-decoration: line-through; }
+.tree a.changes { color: inherit; text-decoration: none; margin-left: 6px; }
+.tree a.changes .state { margin-left: 0; font-size: 1em; }
+.tree .diff { margin: 4px 0 10px; overflow: hidden; }
 
 /* ----------------------------------------------------- nothing to show */
 

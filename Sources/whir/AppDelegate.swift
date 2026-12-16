@@ -1,5 +1,4 @@
 import AppKit
-import UniformTypeIdentifiers
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -130,6 +129,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let front = NSApp.keyWindow, front !== window { front.performClose(sender) }
         else { tabs.current?.close() }
     }
+    @objc private func zoomPanel(_ sender: Any?) {
+        if let session = tabs.current, let panel = session.focused { session.toggleZoom(panel) }
+    }
+    @objc private func detachPanel(_ sender: Any?) {
+        if let session = tabs.current, let panel = session.focused { tabs.detach(panel, from: session) }
+    }
     @objc private func find(_ sender: Any?) { tabs.current?.focused?.showFind() }
     @objc private func findOlder(_ sender: Any?) { tabs.current?.focused?.findNext(older: true) }
     @objc private func findNewer(_ sender: Any?) { tabs.current?.focused?.findNext(older: false) }
@@ -141,11 +146,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func showProject(_ sender: Any?) { tabs.openProject() }
     @objc private func openDocument(_ sender: Any?) {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = ReaderView.extensions.compactMap { UTType(filenameExtension: $0) }
         panel.directoryURL = tabs.current?.focused?.content.workingDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
         panel.beginSheetModal(for: window) { [weak self] answer in
             guard answer == .OK, let url = panel.url, let session = self?.tabs.current, let focused = session.focused else { return }
-            session.open(url, beside: focused)
+            session.show(file: url, beside: focused)
         }
     }
     @objc private func goToWaiting(_ sender: Any?) { if tabs.revealWaiting() == nil { NSSound.beep() } }
@@ -184,7 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // AppKit sees neither Metal nor web content, so each panel is asked for
         // its own picture and drawn into the capture where it sits.
         var pictures: [(view: NSView, image: NSImage, size: NSSize)] = []
-        for panel in tabs.current?.allPanels() ?? [] {
+        for panel in (tabs.current?.allPanels() ?? []) where !panel.isHiddenOrHasHiddenAncestor {
             if let terminal = panel.terminal, let image = terminal.snapshotImage() {
                 let scale = window.backingScaleFactor
                 pictures.append((terminal, image, NSSize(width: image.size.width / scale, height: image.size.height / scale)))
@@ -208,8 +212,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSGraphicsContext.restoreGraphicsState()
         }
         // Whatever sits over a panel was just painted out.
-        for panel in tabs.current?.allPanels() ?? [] {
-            for overlay in panel.subviews where overlay !== panel.content {
+        for panel in (tabs.current?.allPanels() ?? []) where !panel.isHiddenOrHasHiddenAncestor {
+            for overlay in panel.subviews where overlay !== panel.content && overlay !== panel.header {
                 guard let rep = overlay.bitmapImageRepForCachingDisplay(in: overlay.bounds) else { continue }
                 overlay.cacheDisplay(in: overlay.bounds, to: rep)
                 rep.draw(
@@ -253,7 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(fileMenu, "New Session", #selector(newTab(_:)), "t")
         add(fileMenu, "New Workspace", #selector(newWorkspace(_:)), "n", [.command, .shift])
         add(fileMenu, "Close Session", #selector(closeTab(_:)), "W", [.command, .shift])
-        add(fileMenu, "Open Document…", #selector(openDocument(_:)), "o")
+        add(fileMenu, "Open File…", #selector(openDocument(_:)), "o")
         add(fileMenu, "Toggle Sidebar", #selector(toggleSidebar(_:)), "\\", [.command])
         fileMenu.addItem(.separator())
         add(fileMenu, "Next Session", #selector(nextTab(_:)), "]", [.command, .shift])
@@ -267,6 +271,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(paneMenu, "Show Project", #selector(showProject(_:)), "g", [.command, .option])
         add(paneMenu, "Open Browser", #selector(openBrowser(_:)), "b", [.command, .shift])
         paneMenu.addItem(.separator())
+        add(paneMenu, "Expand Pane", #selector(zoomPanel(_:)), "\r", [.command, .shift])
+        add(paneMenu, "Move Pane to New Session", #selector(detachPanel(_:)), "")
         add(paneMenu, "Close Pane", #selector(closePanel(_:)), "w")
         paneMenu.addItem(.separator())
         add(paneMenu, "Focus Left", #selector(focusLeft(_:)), String(UnicodeScalar(NSLeftArrowFunctionKey)!), [.command, .option])
@@ -326,6 +332,10 @@ extension AppDelegate: NSMenuItemValidation {
         case #selector(browserBack(_:)): return browser?.web.canGoBack == true || reader?.canGoBack == true
             || tabs.current?.focused?.project?.canGoBack == true
         case #selector(browserForward(_:)): return browser?.web.canGoForward == true || reader?.canGoForward == true
+        case #selector(zoomPanel(_:)):
+            item.title = tabs.current?.zoomed == nil ? "Expand Pane" : "Shrink Pane"
+            return tabs.current?.focused?.split != nil
+        case #selector(detachPanel(_:)): return tabs.current?.focused?.split != nil
         default: return true
         }
     }

@@ -91,7 +91,7 @@ enum Client {
       list                                  every workspace, session and pane
       split [right|down] [-- command]       open a pane where there is room; prints its name
             --pane p1  --cwd folder  --focus
-      open <file.md>                        show a Markdown file, kept up to date; prints the pane
+      open <file>                           show a file, kept up to date; prints the pane
             --right|--down  --pane p1  --focus
       diff [branch or commit]               show what has changed, kept up to date; prints the pane
             --right|--down  --pane p1  --focus

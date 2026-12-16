@@ -37,6 +37,10 @@ keep their grid until the panes stop moving, so the shell sees one resize.
 A split or a new session starts in the folder you are in. A new workspace starts
 at home.
 
+Each panel has its icon and title on top: the title a program gives itself, or
+the folder a shell is in. Point at one for its controls: split right, split
+down, move to a session of its own, expand and close.
+
 A panel closes when its shell exits, wherever it is. The last one closes the
 window.
 
@@ -46,6 +50,7 @@ window.
 | `⇧⌘D` | split down |
 | `⌘W` | close the focused panel (the last one closes the window) |
 | `⌘⌥←↑→↓` | move focus |
+| `⇧⌘↩`, or double click the title | expand a panel over the others, or put it back |
 | drag the gutter | resize a split |
 
 ## Text
@@ -154,10 +159,11 @@ lists every shortcut. Agents installs the guide that `whir skill install` does.
 
 ## Documents
 
-`⌘O` or `whir open plan.md` shows a Markdown file in a pane, set to be read. It
-follows the file, so you can read a plan while an agent edits it: only what
-changed is replaced, and your place is kept. `⌘[` and `⌘]` go between documents
-you reach by links, and `⌘F` finds.
+`⌘O` or `whir open plan.md` shows a Markdown file in a pane, set to be read. Any
+other text file opens as code, coloured and with line numbers. The pane follows
+the file, so you can read a plan while an agent edits it: only what changed is
+replaced, and your place is kept. `⌘[` and `⌘]` go between documents you reach by
+links, and `⌘F` finds.
 
 A document may come from anywhere, so it can't do anything. Its page has
 scripting turned off and may load only pictures on this Mac; a picture on the
@@ -170,11 +176,15 @@ marked and coloured by highlight.js, bundled by `Scripts/build-markdown.sh`.
 The branch icon at the bottom of the sidebar, `⌥⌘G` or `whir diff` opens the git
 project you are in, beside the terminal:
 
-- Changes: what isn't committed yet. `whir diff main` shows everything since the
-  branch left main instead.
-- Files: the project as a tree, leaving out what git ignores.
-- History: each commit and what it changed.
-- Pull Requests: what is open on GitHub, with reviews, checks and changes.
+- Changes: what isn't committed yet, what is staged, and what there is to push or
+  pull. `whir diff main` shows everything since the branch left main instead.
+- Files: the project as a tree, leaving out what git ignores. Click the `+2 −1`
+  beside a file to see its changes there. Click its name to open it in a pane of
+  its own, in Whir's viewer or in nano: Settings › Behavior has the choice.
+- History: each commit, what it changed, and whether it has been pushed.
+- Branches: each one and how it compares with its remote.
+- Pull Requests: what is open on GitHub, with reviews, checks, comments and
+  changes.
 
 It keeps up as files change, and only while it is on screen. It never changes
 the project: nothing is staged, committed or undone from here.
