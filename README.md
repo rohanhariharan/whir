@@ -22,9 +22,8 @@ free and open source, under the [MIT licence](LICENSE).
 
 ## Get it
 
-Build it from source, below, for everything shown here. The download at
-[ptype.app](https://ptype.app/#download) is 0.1, which is older and has no
-project view, documents or panel controls yet.
+Download it from [ptype.app](https://ptype.app/#download), or build it from
+source, below. It needs macOS 14 or later, on Apple silicon or Intel.
 
 Whir isn't signed by Apple yet, so macOS blocks the download the first time. Open
 it once, then choose Open Anyway in System Settings → Privacy & Security.
