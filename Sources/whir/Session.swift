@@ -42,7 +42,7 @@ final class Session: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let focused { window?.makeFirstResponder(focused.content.keyboardTarget) }
+        if let focused { window?.giveKeyboard(to: focused.content.keyboardTarget) }
         refreshFocus()
     }
 
@@ -65,7 +65,7 @@ final class Session: NSView {
         focused = panel
         // A session in the background keeps its own idea of focus without
         // taking the keyboard from the one on screen.
-        if !isHiddenOrHasHiddenAncestor { window?.makeFirstResponder(panel.content.keyboardTarget) }
+        if !isHiddenOrHasHiddenAncestor { window?.giveKeyboard(to: panel.content.keyboardTarget) }
         refreshFocus()
     }
 
@@ -137,7 +137,7 @@ final class Session: NSView {
         guard let window, window.firstResponder !== before else { return }
         // While a text box is edited, the responder is an editor it borrows.
         let target = ((before as? NSTextView)?.delegate as? NSView) ?? before as? NSView
-        if let target, target.window === window { window.makeFirstResponder(target) }
+        if let target, target.window === window { window.giveKeyboard(to: target) }
     }
 
     /// Where another panel fits best: beside this one if both halves would still

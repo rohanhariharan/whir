@@ -13,7 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let theme = Theme.current
         let frame = NSRect(x: 0, y: 0, width: 1240, height: 780)
 
-        window = NSWindow(
+        window = MainWindow(
             contentRect: frame,
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,

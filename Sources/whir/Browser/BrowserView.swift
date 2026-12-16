@@ -251,12 +251,12 @@ extension BrowserView: NSTextFieldDelegate {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
             guard let url = Self.url(from: field.stringValue, directory: workingDirectory, searching: true) else { return true }
-            window?.makeFirstResponder(web)
+            window?.giveKeyboard(to: web)
             load(url)
         case #selector(NSResponder.cancelOperation(_:)):
             field.abortEditing()
             refreshBar()
-            window?.makeFirstResponder(web)
+            window?.giveKeyboard(to: web)
         default: return false
         }
         return true

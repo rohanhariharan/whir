@@ -81,7 +81,7 @@ final class PanelView: NSView {
         findBar = nil
         content.onSearch = nil
         content.endSearch()
-        window?.makeFirstResponder(content.keyboardTarget)
+        window?.giveKeyboard(to: content.keyboardTarget)
     }
 
     private func placeFind() {
