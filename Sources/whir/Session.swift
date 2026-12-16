@@ -1,0 +1,237 @@
+import AppKit
+
+/// One session: a tree of splits whose leaves are always panels. Even with one
+/// panel open, that panel is a child of this view — there is no state where a
+/// terminal is not in a panel.
+final class Session: NSView {
+    private var root: NSView
+    private(set) var focused: PanelView?
+    /// Called when the last panel is asked to close: the tab (or the window)
+    /// decides what that means.
+    var onEmpty: (() -> Void)?
+
+    override init(frame: NSRect) {
+        let first = PanelView(frame: .zero)
+        root = first
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = Theme.current.chrome.cgColor
+        addSubview(first)
+        focused = first
+        adopt(first)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        root.frame = bounds
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.backgroundColor = Theme.current.chrome.cgColor
+        window?.backgroundColor = Theme.current.chrome
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let focused { window?.makeFirstResponder(focused.terminal) }
+        refreshFocus()
+    }
+
+    // MARK: - Panels
+
+    func allPanels() -> [PanelView] {
+        var found: [PanelView] = []
+        func walk(_ view: NSView) {
+            if let panel = view as? PanelView { found.append(panel) }
+            else if let split = view as? SplitNodeView {
+                walk(split.first)
+                walk(split.second)
+            }
+        }
+        walk(root)
+        return found
+    }
+
+    func focus(_ panel: PanelView) {
+        focused = panel
+        // A session in the background keeps its own idea of focus without
+        // taking the keyboard from the one on screen.
+        if !isHiddenOrHasHiddenAncestor { window?.makeFirstResponder(panel.terminal) }
+        refreshFocus()
+    }
+
+    private func refreshFocus() {
+        let panels = allPanels()
+        for panel in panels {
+            panel.isOneOfSeveral = panels.count > 1
+            panel.isFocused = panel === focused
+        }
+    }
+
+    private func makePanel() -> PanelView {
+        let panel = PanelView(frame: .zero)
+        adopt(panel)
+        return panel
+    }
+
+    /// A panel whose shell has exited closes itself, wherever it is.
+    private func adopt(_ panel: PanelView) {
+        panel.terminal.onExit = { [weak self, weak panel] in
+            guard let self, let panel else { return }
+            self.close(panel)
+        }
+    }
+
+    /// Point a node at the split that now holds it. Panels and splits keep that
+    /// link under different names, and missing either one orphans the node: the
+    /// next close would take it for the last panel and close everything.
+    private func setParent(_ parent: SplitNodeView?, of node: NSView) {
+        if let panel = node as? PanelView { panel.split = parent }
+        else if let split = node as? SplitNodeView { split.parentSplit = parent }
+    }
+
+    private func firstPanel(in node: NSView) -> PanelView? {
+        if let panel = node as? PanelView { return panel }
+        guard let split = node as? SplitNodeView else { return nil }
+        return firstPanel(in: split.first) ?? firstPanel(in: split.second)
+    }
+
+    // MARK: - Splitting
+
+    func split(_ target: PanelView? = nil, axis: SplitNodeView.Axis) {
+        guard let target = target ?? focused else { return }
+        let fresh = makePanel()
+
+        // The new node starts with all of the space given to the existing
+        // panel and nothing to the new one, then the halves pull apart.
+        let container = SplitNodeView(axis: axis, ratio: 1, first: target, second: fresh)
+        container.gutter = 0
+
+        if let parent = target.split {
+            if parent.first === target { parent.first = container } else { parent.second = container }
+            container.parentSplit = parent
+            parent.addSubview(container)
+            parent.needsLayout = true
+            parent.layoutSubtreeIfNeeded()
+        } else {
+            root = container
+            addSubview(container)
+            container.frame = bounds
+        }
+
+        target.split = container
+        fresh.split = container
+        fresh.alphaValue = 0
+        fresh.layer?.transform = CATransform3DMakeScale(0.97, 0.97, 1)
+
+        focus(fresh)
+
+        Animator.run(duration: 0.32, { [weak self, weak container, weak fresh] t in
+            guard let self, let container, let fresh else { return }
+            container.ratio = 1 - 0.5 * t
+            container.gutter = SplitNodeView.restingGutter * min(1, t * 1.8)
+            fresh.alphaValue = min(1, t * 2.2)
+            let scale = 0.97 + 0.03 * min(1, t * 2.2)
+            fresh.layer?.transform = CATransform3DMakeScale(scale, scale, 1)
+            container.needsLayout = true
+            container.layoutSubtreeIfNeeded()
+            self.needsLayout = true
+        }, completion: { [weak self] in
+            self?.settle()
+        })
+    }
+
+    /// Panes have stopped moving: let every terminal take its final size.
+    func settle() {
+        for panel in allPanels() { panel.terminal.needsLayout = true }
+    }
+
+    // MARK: - Closing
+
+    func close(_ target: PanelView? = nil) {
+        guard let target = target ?? focused else { return }
+        guard let split = target.split else {
+            onEmpty?()
+            return
+        }
+
+        let sibling = split.first === target ? split.second : split.first
+        let grand = split.parentSplit
+
+        if let grand {
+            if grand.first === split { grand.first = sibling } else { grand.second = sibling }
+            split.removeFromSuperview()
+            sibling.removeFromSuperview()
+            grand.addSubview(sibling)
+            setParent(grand, of: sibling)
+            grand.needsLayout = true
+            grand.layoutSubtreeIfNeeded()
+        } else {
+            split.removeFromSuperview()
+            root = sibling
+            sibling.removeFromSuperview()
+            addSubview(sibling)
+            setParent(nil, of: sibling)
+            sibling.frame = bounds
+        }
+
+        target.terminal.session.terminate()
+        target.terminal.removeFromSuperview()
+        target.removeFromSuperview()
+
+        // Closing the panel you are in hands the keyboard to whatever takes its
+        // place. One that closes elsewhere must not move it.
+        if target === focused, let next = firstPanel(in: sibling) {
+            focus(next)
+        } else if let focused {
+            focus(focused)
+        }
+    }
+
+    /// Let go of every session in this tree.
+    func tearDown() {
+        for panel in allPanels() {
+            panel.terminal.session.terminate()
+        }
+    }
+
+    // MARK: - Focus movement
+
+    func focus(direction: Direction) {
+        guard let current = focused else { return }
+        let origin = current.windowPoint
+        let candidates = allPanels().filter { $0 !== current }
+
+        var best: (panel: PanelView, score: CGFloat)?
+        for panel in candidates {
+            let point = panel.windowPoint
+            let dx = point.x - origin.x
+            let dy = point.y - origin.y
+
+            let forward: CGFloat
+            switch direction {
+            case .left: guard dx < -4 else { continue }; forward = -dx
+            case .right: guard dx > 4 else { continue }; forward = dx
+            case .up: guard dy > 4 else { continue }; forward = dy
+            case .down: guard dy < -4 else { continue }; forward = -dy
+            }
+
+            // Prefer the panel straight ahead: distance across the axis counts
+            // against it far more than distance along it.
+            let across = direction == .left || direction == .right ? abs(dy) : abs(dx)
+            let score = forward + across * 4
+            if best == nil || score < best!.score { best = (panel, score) }
+        }
+
+        if let best { focus(best.panel) }
+    }
+
+    enum Direction {
+        case left, right, up, down
+    }
+}

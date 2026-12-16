@@ -1,0 +1,340 @@
+import AppKit
+import GhosttyVt
+
+/// libghostty-vt, wrapped. This owns the terminal: bytes go in through
+/// `vt_write`, the grid comes back out of the render state, and anything the
+/// terminal wants to say back to the pty (device status reports, mode queries,
+/// XTVERSION) is handed to `onWritePty`.
+final class GhosttyVT {
+    private var terminal: GhosttyTerminal?
+    private var state: GhosttyRenderState?
+    private var rowIterator: GhosttyRenderStateRowIterator?
+    private var rowCells: GhosttyRenderStateRowCells?
+    private var keyEncoder: GhosttyKeyEncoder?
+    private var keyEvent: GhosttyKeyEvent?
+    private var mouseEncoder: GhosttyMouseEncoder?
+    private var mouseEvent: GhosttyMouseEvent?
+
+    /// Replies the terminal produces for the program on the other end.
+    var onWritePty: ((ArraySlice<UInt8>) -> Void)?
+
+    private(set) var cols: Int = 0
+    private(set) var rows: Int = 0
+
+    /// Set when the terminal title changes, so a tab can label itself.
+    private(set) var title: String = ""
+
+    /// Dev diagnostics from the last `fill`.
+    private(set) var debugStats = ""
+
+    init?(cols: Int, rows: Int) {
+        guard ghostty_terminal_new(nil, &terminal, UInt16(cols), UInt16(rows)) == GHOSTTY_SUCCESS
+        else { return nil }
+
+        guard
+            ghostty_render_state_new(nil, &state) == GHOSTTY_SUCCESS,
+            ghostty_render_state_row_iterator_new(nil, &rowIterator) == GHOSTTY_SUCCESS,
+            ghostty_render_state_row_cells_new(nil, &rowCells) == GHOSTTY_SUCCESS,
+            ghostty_key_encoder_new(nil, &keyEncoder) == GHOSTTY_SUCCESS,
+            ghostty_key_event_new(nil, &keyEvent) == GHOSTTY_SUCCESS,
+            ghostty_mouse_encoder_new(nil, &mouseEncoder) == GHOSTTY_SUCCESS,
+            ghostty_mouse_event_new(nil, &mouseEvent) == GHOSTTY_SUCCESS
+        else { return nil }
+
+        self.cols = cols
+        self.rows = rows
+
+        // The pty replies are the difference between a terminal that answers
+        // "where is the cursor" and one that answers nothing at all.
+        ghostty_terminal_set(
+            terminal, GHOSTTY_TERMINAL_OPT_USERDATA,
+            UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
+        )
+        installWritePty()
+    }
+
+    deinit {
+        if let mouseEvent { ghostty_mouse_event_free(mouseEvent) }
+        if let mouseEncoder { ghostty_mouse_encoder_free(mouseEncoder) }
+        if let keyEvent { ghostty_key_event_free(keyEvent) }
+        if let keyEncoder { ghostty_key_encoder_free(keyEncoder) }
+        if let rowCells { ghostty_render_state_row_cells_free(rowCells) }
+        if let rowIterator { ghostty_render_state_row_iterator_free(rowIterator) }
+        if let state { ghostty_render_state_free(state) }
+        if let terminal { ghostty_terminal_free(terminal) }
+    }
+
+    /// The colours a program gets when it asks for "red" or for the default, and
+    /// the answer when it queries the background to pick a light or dark theme.
+    func setColors(_ theme: Theme) {
+        guard let terminal else { return }
+        func rgb(_ v: UInt32) -> GhosttyColorRgb {
+            GhosttyColorRgb(r: UInt8(v >> 16 & 0xff), g: UInt8(v >> 8 & 0xff), b: UInt8(v & 0xff))
+        }
+        func rgb(_ color: NSColor) -> GhosttyColorRgb {
+            let c = color.simd * 255
+            return GhosttyColorRgb(r: UInt8(c.x.rounded()), g: UInt8(c.y.rounded()), b: UInt8(c.z.rounded()))
+        }
+        var palette = Palette.ansi(dark: theme.isDark).map { rgb($0) }
+        var ink = rgb(theme.ink)
+        var pane = rgb(theme.pane)
+        var cursor = rgb(theme.cursor)
+        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, &palette)
+        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &ink)
+        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &pane)
+        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cursor)
+    }
+
+    // MARK: - Feeding
+
+    func write(_ bytes: ArraySlice<UInt8>) {
+        guard let terminal, !bytes.isEmpty else { return }
+        bytes.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            ghostty_terminal_vt_write(terminal, base, buffer.count)
+        }
+    }
+
+    func resize(cols: Int, rows: Int, cellWidth: UInt32 = 0, cellHeight: UInt32 = 0) {
+        guard let terminal, cols > 0, rows > 0 else { return }
+        ghostty_terminal_resize(terminal, UInt16(cols), UInt16(rows), cellWidth, cellHeight)
+        self.cols = cols
+        self.rows = rows
+    }
+
+    // MARK: - Reading the grid
+
+    /// Pull the current terminal into `snapshot`. Everything the renderer needs
+    /// comes from the render state: codepoints, resolved colours and the
+    /// attribute flags.
+    func fill(_ snapshot: inout GridSnapshot) {
+        guard let terminal, let state, let rowIterator, let rowCells else { return }
+        guard ghostty_render_state_update(state, terminal) == GHOSTTY_SUCCESS else { return }
+
+        var value: UInt16 = 0
+        if ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_COLS, &value) == GHOSTTY_SUCCESS {
+            cols = Int(value)
+        }
+        if ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_ROWS, &value) == GHOSTTY_SUCCESS {
+            rows = Int(value)
+        }
+
+        snapshot.reset(cols: cols, rows: rows)
+
+        var visible = true
+        if ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_CURSOR_VISIBLE, &visible) == GHOSTTY_SUCCESS {
+            snapshot.cursorVisible = visible
+        }
+        var shape = GHOSTTY_CURSOR_STYLE_BLOCK
+        if ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_CURSOR_VISUAL_STYLE, &shape) == GHOSTTY_SUCCESS {
+            switch shape {
+            case GHOSTTY_CURSOR_STYLE_BAR: snapshot.cursorShape = .bar
+            case GHOSTTY_CURSOR_STYLE_UNDERLINE: snapshot.cursorShape = .underline
+            case GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW: snapshot.cursorShape = .hollow
+            default: snapshot.cursorShape = .block
+            }
+        }
+        var cursorX: UInt16 = 0
+        var cursorY: UInt16 = 0
+        if ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_X, &cursorX) == GHOSTTY_SUCCESS {
+            snapshot.cursorX = min(Int(cursorX), max(0, cols - 1))
+        }
+        if ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_Y, &cursorY) == GHOSTTY_SUCCESS {
+            snapshot.cursorY = min(Int(cursorY), max(0, rows - 1))
+        }
+
+        // `out` is a pointer to the handle, so pass the storage itself.
+        guard ghostty_render_state_get(
+            state, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &self.rowIterator
+        ) == GHOSTTY_SUCCESS else { return }
+
+        var rowsSeen = 0
+        var cellsSeen = 0
+        var textCells = 0
+        var failures = 0
+
+        var row = 0
+        while row < rows, ghostty_render_state_row_iterator_next(rowIterator) {
+            rowsSeen += 1
+            defer { row += 1 }
+            guard ghostty_render_state_row_get(
+                rowIterator, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &self.rowCells
+            ) == GHOSTTY_SUCCESS else { continue }
+
+            var column = 0
+            while column < cols, ghostty_render_state_row_cells_next(rowCells) {
+                defer { column += 1 }
+                cellsSeen += 1
+
+                var cell = GridCell()
+
+                var raw: GhosttyCell = 0
+                if ghostty_render_state_row_cells_get(rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw)
+                    == GHOSTTY_SUCCESS {
+                    var codepoint: UInt32 = 32
+                    if ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CODEPOINT, &codepoint) == GHOSTTY_SUCCESS,
+                       codepoint != 0 {
+                        cell.codepoint = codepoint
+                    }
+                    var wide = 0
+                    if ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide) == GHOSTTY_SUCCESS {
+                        cell.wide = wide == 1
+                        cell.continuation = wide == 2
+                    }
+                }
+
+                var style = GhosttyStyle()
+                if ghostty_render_state_row_cells_get(rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style)
+                    == GHOSTTY_SUCCESS {
+                    // The C constants are function-like macros Swift can't
+                    // import, so the bit positions are spelled out here. Bits
+                    // 0-7 are attributes, 8-10 the underline style.
+                    let flags: UInt16 = style.flags
+                    cell.bold = flags & (1 << 0) != 0
+                    cell.italic = flags & (1 << 1) != 0
+                    cell.faint = flags & (1 << 2) != 0
+                    cell.inverse = flags & (1 << 4) != 0
+                    cell.underline = (flags >> 8) & 0x7 != 0
+                }
+
+                var fg = GhosttyColorRgb(r: 0, g: 0, b: 0)
+                if ghostty_render_state_row_cells_get(rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &fg)
+                    == GHOSTTY_SUCCESS {
+                    cell.fg = SIMD4<Float>(
+                        Float(fg.r) / 255, Float(fg.g) / 255, Float(fg.b) / 255, 1
+                    )
+                }
+
+                var bg = GhosttyColorRgb(r: 0, g: 0, b: 0)
+                if ghostty_render_state_row_cells_get(rowCells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg)
+                    == GHOSTTY_SUCCESS {
+                    cell.bg = SIMD4<Float>(
+                        Float(bg.r) / 255, Float(bg.g) / 255, Float(bg.b) / 255, 1
+                    )
+                }
+
+                if cell.codepoint > 32 { textCells += 1 }
+                if row < snapshot.rows, column < snapshot.cols {
+                    snapshot[column, row] = cell
+                }
+            }
+        }
+        debugStats = "rows=\(rowsSeen) cells=\(cellsSeen) text=\(textCells) failures=\(failures)"
+        _ = failures
+    }
+
+    /// The encoder converts pixel positions to cells, so it needs the surface
+    /// geometry. Defaults are a 1x1 screen with 1x1 cells, which silently
+    /// produces no output.
+    func updateMouseSize(
+        screenWidth: CGFloat,
+        screenHeight: CGFloat,
+        cellWidth: CGFloat,
+        cellHeight: CGFloat,
+        padLeft: CGFloat,
+        padTop: CGFloat
+    ) {
+        guard let mouseEncoder else { return }
+        var size = GhosttyMouseEncoderSize()
+        size.size = MemoryLayout<GhosttyMouseEncoderSize>.size
+        size.screen_width = UInt32(max(1, screenWidth))
+        size.screen_height = UInt32(max(1, screenHeight))
+        size.cell_width = UInt32(max(1, cellWidth))
+        size.cell_height = UInt32(max(1, cellHeight))
+        size.padding_top = UInt32(max(0, padTop))
+        size.padding_left = UInt32(max(0, padLeft))
+        ghostty_mouse_encoder_set(mouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &size)
+    }
+
+    /// Dev: report whether the terminal is asking for mouse events at all.
+    func debugTrackingMode() -> Int {
+        guard let mouseEncoder else { return -1 }
+        var size = GhosttyMouseEncoderSize()
+        size.size = MemoryLayout<GhosttyMouseEncoderSize>.size
+        _ = size
+        // force a known mode to see if the encoder can produce anything
+        var forced: GhosttyMouseTrackingMode = GHOSTTY_MOUSE_TRACKING_NORMAL
+        let result = ghostty_mouse_encoder_set(
+            mouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_EVENT, &forced
+        )
+        return Int(result.rawValue)
+    }
+
+    // MARK: - Input
+
+    /// Encode a special key. The encoder is told the terminal's current modes
+    /// first, which is how DECCKM and the kitty protocol stop being our
+    /// problem.
+    func encode(key: GhosttyKey, mods: GhosttyMods) -> [UInt8] {
+        guard let terminal, let keyEncoder, let keyEvent else { return [] }
+        ghostty_key_encoder_set_from_terminal(keyEncoder, terminal)
+
+        ghostty_key_event_set_action(keyEvent, GHOSTTY_KEY_ACTION_PRESS)
+        ghostty_key_event_set_key(keyEvent, key)
+        ghostty_key_event_set_mods(keyEvent, mods)
+
+        var buffer = [UInt8](repeating: 0, count: 64)
+        var written = 0
+        let result = buffer.withUnsafeMutableBufferPointer { pointer in
+            ghostty_key_encoder_encode(keyEncoder, keyEvent, pointer.baseAddress, pointer.count, &written)
+        }
+        guard result == GHOSTTY_SUCCESS, written > 0 else { return [] }
+        return Array(buffer[0..<written])
+    }
+
+    /// Encode a pointer event. Returns nothing when the program never asked
+    /// for mouse reporting, which is how clicks fall through to selection.
+    func encodeMouse(
+        action: GhosttyMouseAction,
+        button: GhosttyMouseButton,
+        x: CGFloat,
+        y: CGFloat,
+        mods: GhosttyMods
+    ) -> [UInt8] {
+        guard let terminal, let mouseEncoder, let mouseEvent else { return [] }
+        ghostty_mouse_encoder_set_from_terminal(mouseEncoder, terminal)
+
+        ghostty_mouse_event_set_action(mouseEvent, action)
+        if action == GHOSTTY_MOUSE_ACTION_MOTION {
+            ghostty_mouse_event_clear_button(mouseEvent)
+        } else {
+            ghostty_mouse_event_set_button(mouseEvent, button)
+        }
+        ghostty_mouse_event_set_mods(mouseEvent, mods)
+        ghostty_mouse_event_set_position(
+            mouseEvent,
+            GhosttyMousePosition(x: Float(x), y: Float(y))
+        )
+
+        var buffer = [UInt8](repeating: 0, count: 64)
+        var written = 0
+        let result = buffer.withUnsafeMutableBufferPointer { pointer in
+            ghostty_mouse_encoder_encode(
+                mouseEncoder, mouseEvent, pointer.baseAddress, pointer.count, &written
+            )
+        }
+        guard result == GHOSTTY_SUCCESS, written > 0 else { return [] }
+        return Array(buffer[0..<written])
+    }
+
+    // MARK: - Effects
+
+    private func installWritePty() {
+        ghostty_terminal_set(
+            terminal,
+            GHOSTTY_TERMINAL_OPT_WRITE_PTY,
+            unsafeBitCast(ghosttyWritePtyCallback, to: UnsafeRawPointer.self)
+        )
+    }
+
+}
+
+/// Trampoline: libghostty hands the reply bytes back to whichever terminal
+/// produced them.
+private let ghosttyWritePtyCallback: @convention(c) (
+    GhosttyTerminal?, UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int
+) -> Void = { _, userdata, data, length in
+    guard let userdata, let data, length > 0 else { return }
+    let object = Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue()
+    object.onWritePty?(ArraySlice(UnsafeBufferPointer(start: data, count: length)))
+}

@@ -1,0 +1,153 @@
+import AppKit
+
+/// Every icon in the chrome, from one pack at one size.
+///
+/// SF Symbols have different intrinsic proportions — `sidebar.left` is wide,
+/// `plus` is square — so "same size" means the same box, not the same point
+/// size: each glyph is fitted inside a 12pt square and centred in it. That is
+/// what makes a row of them read as one set.
+enum Chrome {
+    static let iconSize: CGFloat = 12
+
+    /// The title bar: the traffic lights, the rail's buttons and the session's
+    /// title all centre on this one line.
+    static let barHeight: CGFloat = 38
+
+    /// One line of text, centred vertically and cut with an ellipsis when it
+    /// runs out of room. Returns the width it took.
+    @discardableResult
+    static func text(_ string: String, in rect: NSRect, font: NSFont, color: NSColor) -> CGFloat {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let text = NSAttributedString(string: string, attributes: [
+            .font: font, .foregroundColor: color, .paragraphStyle: style,
+        ])
+        let size = text.size()
+        let height = ceil(size.height)
+        text.draw(with: NSRect(
+            x: rect.minX, y: (rect.midY - height / 2).rounded(), width: rect.width, height: height
+        ), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        return min(ceil(size.width), rect.width)
+    }
+
+    static func image(_ name: String, color: NSColor, weight: NSFont.Weight = .regular) -> NSImage? {
+        // Not every symbol exists on every OS; fall back rather than draw
+        // nothing where an icon belongs.
+        let base = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+            ?? NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
+        guard let base else { return nil }
+        let size = NSImage.SymbolConfiguration(pointSize: iconSize, weight: weight)
+        let tint = NSImage.SymbolConfiguration(paletteColors: [color])
+        return base.withSymbolConfiguration(size.applying(tint))
+    }
+
+    /// A program's own icon where one exists — the real `/Applications` bundle
+    /// image — falling back to the symbol for that program.
+    static func drawProgram(
+        _ program: String?,
+        in rect: NSRect,
+        color: NSColor
+    ) {
+        guard let image = ProgramIcon.image(for: program, size: iconSize, color: color) else {
+            return
+        }
+        let natural = image.size
+        guard natural.width > 0, natural.height > 0 else { return }
+        let scale = min(rect.width / natural.width, rect.height / natural.height)
+        let width = natural.width * scale
+        let height = natural.height * scale
+        image.draw(in: NSRect(
+            x: rect.midX - width / 2,
+            y: rect.midY - height / 2,
+            width: width,
+            height: height
+        ))
+    }
+
+    /// Fit the glyph inside `rect`, centred, keeping its aspect ratio.
+    static func draw(
+        _ name: String,
+        in rect: NSRect,
+        color: NSColor,
+        weight: NSFont.Weight = .regular
+    ) {
+        guard let image = image(name, color: color, weight: weight) else { return }
+        let natural = image.size
+        guard natural.width > 0, natural.height > 0 else { return }
+        let scale = min(rect.width / natural.width, rect.height / natural.height)
+        let width = natural.width * scale
+        let height = natural.height * scale
+        image.draw(in: NSRect(
+            x: rect.midX - width / 2,
+            y: rect.midY - height / 2,
+            width: width,
+            height: height
+        ))
+    }
+}
+
+/// An icon button for the title bar. It is a real view rather than a drawn rect
+/// so it gets clicks there, a tooltip and an accessibility label.
+final class ChromeButton: NSView {
+    static let size: CGFloat = 26
+
+    var onClick: (() -> Void)?
+    private let symbol: String
+    private var hovered = false { didSet { needsDisplay = true } }
+    private var pressed = false { didSet { needsDisplay = true } }
+
+    init(symbol: String, label: String) {
+        self.symbol = symbol
+        super.init(frame: .zero)
+        toolTip = label
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func accessibilityPerformPress() -> Bool {
+        onClick?()
+        return true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let theme = Theme.current
+        if hovered || pressed {
+            (pressed ? theme.selected : theme.hover).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
+        }
+        Chrome.draw(
+            symbol,
+            in: bounds.insetBy(dx: 5.5, dy: 5.5),
+            color: hovered ? theme.ink : theme.secondary
+        )
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self, userInfo: nil
+        ))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func mouseUp(with event: NSEvent) {
+        pressed = false
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+}

@@ -1,0 +1,371 @@
+import AppKit
+
+/// A workspace is a named group of sessions. The rail shows them as sections;
+/// the window shows one session at a time.
+final class Workspace {
+    var name: String
+    var colorIndex: Int
+    var collapsed: Bool
+    var sessions: [Session]
+    var selected: Int
+
+    init(name: String, colorIndex: Int = 0) {
+        self.name = name
+        self.colorIndex = colorIndex
+        self.collapsed = false
+        self.sessions = []
+        self.selected = 0
+    }
+}
+
+/// The line above the panes: what you are looking at and where it is running.
+final class PaneHeaderView: NSView {
+    var title = "" {
+        didSet { if oldValue != title { needsDisplay = true } }
+    }
+    var detail = "" {
+        didSet { if oldValue != detail { needsDisplay = true } }
+    }
+
+    override var isFlipped: Bool { true }
+
+    /// It is part of the title bar, so the pointer drags the window through it.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let theme = Theme.current
+        let used = Chrome.text(
+            title, in: bounds, font: .systemFont(ofSize: 13, weight: .medium), color: theme.ink
+        )
+        let x = used + 8
+        guard !detail.isEmpty, bounds.width - x > 40 else { return }
+        Chrome.text(
+            detail,
+            in: NSRect(x: x, y: 0, width: bounds.width - x, height: bounds.height),
+            font: .systemFont(ofSize: 13), color: theme.tertiary
+        )
+    }
+}
+
+/// The window: a rail on the left, the active session's panes on the right.
+final class TabHost: NSView {
+    private let content = NSView()
+    private let sidebar = SidebarView()
+    private let paneHeader = PaneHeaderView()
+    private var workspaces: [Workspace] = []
+    private var activeWorkspace = 0
+    private var sidebarVisible = true
+    /// 1 with the rail open, 0 with it closed, and in between on the way.
+    private var railProgress: CGFloat = 1
+    private let railToggle = ChromeButton(symbol: "sidebar.left", label: "Toggle sidebar (⌘\\)")
+    private var refreshTimer: Timer?
+    private var bookmarks: [Bookmark] = []
+
+    private var sidebarWidth: CGFloat { (SidebarView.width * railProgress).rounded() }
+
+    var current: Session? {
+        guard workspaces.indices.contains(activeWorkspace) else { return nil }
+        let workspace = workspaces[activeWorkspace]
+        guard workspace.sessions.indices.contains(workspace.selected) else { return nil }
+        return workspace.sessions[workspace.selected]
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = Theme.current.chrome.cgColor
+
+        addSubview(sidebar)
+        addSubview(content)
+        addSubview(paneHeader)
+        addSubview(railToggle)
+        railToggle.onClick = { [weak self] in self?.toggleSidebar() }
+
+        sidebar.onSelectSession = { [weak self] workspace, session in
+            self?.select(workspace: workspace, session: session)
+        }
+        sidebar.onNewSession = { [weak self] in self?.addSession() }
+        sidebar.onNewWorkspace = { [weak self] in self?.addWorkspace() }
+        sidebar.onRename = { [weak self] index, name in
+            guard let self, self.workspaces.indices.contains(index) else { return }
+            self.workspaces[index].name = name
+            self.refresh()
+        }
+        sidebar.onHeaderClick = { [weak self] index in
+            guard let self, self.workspaces.indices.contains(index) else { return }
+            self.workspaces[index].collapsed.toggle()
+            if !self.workspaces[index].collapsed, index != self.activeWorkspace {
+                self.activateWorkspace(index)
+            }
+            self.refresh()
+        }
+        sidebar.onColor = { [weak self] index, colour in
+            guard let self, self.workspaces.indices.contains(index) else { return }
+            self.workspaces[index].colorIndex = colour
+            self.refresh()
+        }
+
+        loadBookmarks()
+        sidebar.bookmarks = bookmarks
+        sidebar.onAddBookmark = { [weak self] command in
+            self?.addBookmark(command)
+        }
+        sidebar.onRunBookmark = { [weak self] index in
+            guard let self, self.bookmarks.indices.contains(index) else { return }
+            let command = self.bookmarks[index].command
+            guard let terminal = self.current?.focused?.terminal else { return }
+            terminal.session.write(command + "\r")
+        }
+
+        let workspace = Workspace(name: "whir")
+        workspaces = [workspace]
+        addSession()
+
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.refresh()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        refreshTimer = timer
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    deinit {
+        refreshTimer?.invalidate()
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        let rail = sidebarWidth
+        let bar = Chrome.barHeight
+        let gap: CGFloat = 8
+
+        // The rail slides rather than squeezes, so its rows never reflow.
+        sidebar.frame = NSRect(
+            x: rail - SidebarView.width, y: 0, width: SidebarView.width, height: bounds.height
+        )
+        sidebar.isHidden = railProgress == 0
+
+        // The toggle stays beside the traffic lights whether the rail is open
+        // or closed, so the same spot always undoes what it just did.
+        let size = ChromeButton.size
+        railToggle.frame = NSRect(x: 80, y: (bar - size) / 2, width: size, height: size)
+
+        // With the rail open its own edge is the gap; closed, the panes need one.
+        let left = max(gap, rail)
+        content.frame = NSRect(
+            x: left,
+            y: bar,
+            width: max(0, bounds.width - left - gap),
+            height: max(0, bounds.height - bar - gap)
+        )
+
+        let titleX = max(left + 6, railToggle.frame.maxX + 10)
+        paneHeader.frame = NSRect(x: titleX, y: 0, width: max(0, bounds.width - titleX - 16), height: bar)
+
+        for workspace in workspaces {
+            for session in workspace.sessions {
+                session.frame = content.bounds
+            }
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.backgroundColor = Theme.current.chrome.cgColor
+    }
+
+    // MARK: - Sessions
+
+    @discardableResult
+    func addSession() -> Session? {
+        guard workspaces.indices.contains(activeWorkspace) else { return nil }
+        let session = Session(frame: content.bounds)
+        session.isHidden = true
+        session.onEmpty = { [weak self, weak session] in
+            if let session { self?.close(session: session) }
+        }
+        content.addSubview(session)
+
+        let index = workspaces[activeWorkspace].sessions.count
+        workspaces[activeWorkspace].sessions.append(session)
+        select(workspace: activeWorkspace, session: index)
+        return session
+    }
+
+    func addWorkspace() {
+        let workspace = Workspace(name: "Workspace \(workspaces.count + 1)")
+        workspaces.append(workspace)
+        activeWorkspace = workspaces.count - 1
+        addSession()
+    }
+
+    func select(workspace: Int, session: Int) {
+        guard workspaces.indices.contains(workspace) else { return }
+        let target = workspaces[workspace]
+        guard target.sessions.indices.contains(session) else { return }
+
+        activeWorkspace = workspace
+        workspaces[workspace].selected = session
+        show()
+    }
+
+    private func activateWorkspace(_ index: Int) {
+        guard workspaces.indices.contains(index) else { return }
+        let workspace = workspaces[index]
+        activeWorkspace = index
+        if workspace.sessions.isEmpty {
+            addSession()
+        } else {
+            workspaces[index].selected = min(workspace.selected, workspace.sessions.count - 1)
+            show()
+        }
+    }
+
+    private func show() {
+        for (workspaceIndex, workspace) in workspaces.enumerated() {
+            for (sessionIndex, session) in workspace.sessions.enumerated() {
+                session.isHidden = !(workspaceIndex == activeWorkspace && sessionIndex == workspace.selected)
+            }
+        }
+        refresh()
+        if let session = current, let panel = session.focused ?? session.allPanels().first {
+            session.focus(panel)
+        }
+    }
+
+    func selectNext() {
+        guard let workspace = workspaces[safe: activeWorkspace], workspace.sessions.count > 1 else { return }
+        select(workspace: activeWorkspace, session: (workspace.selected + 1) % workspace.sessions.count)
+    }
+
+    func closeCurrentSession() {
+        if let current { close(session: current) }
+    }
+
+    /// Close one session by identity: a shell can exit in a session that is not
+    /// the one on screen.
+    private func close(session: Session) {
+        guard
+            let workspaceIndex = workspaces.firstIndex(where: { $0.sessions.contains { $0 === session } }),
+            let index = workspaces[workspaceIndex].sessions.firstIndex(where: { $0 === session })
+        else { return }
+        let workspace = workspaces[workspaceIndex]
+
+        session.tearDown()
+        session.removeFromSuperview()
+        workspace.sessions.remove(at: index)
+
+        if workspace.sessions.isEmpty {
+            if workspaces.count == 1 {
+                window?.close()
+                return
+            }
+            workspaces.remove(at: workspaceIndex)
+            if workspaceIndex < activeWorkspace || activeWorkspace == workspaces.count {
+                activeWorkspace -= 1
+            }
+        } else if index < workspace.selected || workspace.selected == workspace.sessions.count {
+            workspace.selected -= 1
+        }
+        show()
+    }
+
+    func toggleSidebar() {
+        sidebarVisible.toggle()
+        let from = railProgress
+        let to: CGFloat = sidebarVisible ? 1 : 0
+        Animator.run(duration: 0.26, { [weak self] t in
+            guard let self else { return }
+            self.railProgress = from + (to - from) * t
+            self.needsLayout = true
+            self.layoutSubtreeIfNeeded()
+        }, completion: { [weak self] in
+            self?.current?.settle()
+        })
+    }
+
+    // MARK: - Bookmarks
+
+    private func loadBookmarks() {
+        guard let data = UserDefaults.standard.data(forKey: "whir.bookmarks"),
+              let decoded = try? JSONDecoder().decode([Bookmark].self, from: data)
+        else { return }
+        bookmarks = decoded
+    }
+
+    private func addBookmark(_ command: String) {
+        let name = command.split(separator: " ").first.map(String.init) ?? command
+        bookmarks.append(Bookmark(name: name, command: command))
+        sidebar.bookmarks = bookmarks
+        if let data = try? JSONEncoder().encode(bookmarks) {
+            UserDefaults.standard.set(data, forKey: "whir.bookmarks")
+        }
+    }
+
+    // MARK: - Rail contents
+
+    private func refresh() {
+        sidebar.workspaces = workspaces.map { workspace in
+            WorkspaceInfo(
+                name: workspace.name,
+                colorIndex: workspace.colorIndex,
+                collapsed: workspace.collapsed,
+                sessions: workspace.sessions.map { session in
+                    let label = Self.label(for: session)
+                    return TabInfo(
+                        title: label.title,
+                        detail: label.program == nil ? "" : label.folder,
+                        program: label.program
+                    )
+                },
+                selected: workspace.selected
+            )
+        }
+        sidebar.activeWorkspace = activeWorkspace
+
+        if let current {
+            let label = Self.label(for: current)
+            paneHeader.title = label.title
+            paneHeader.detail = label.path == label.title ? "" : label.path
+        }
+    }
+
+    /// What to call a session. A running program is its name; an idle shell is
+    /// the folder it sits in, because a rail of rows all reading "zsh" tells
+    /// you nothing.
+    private static func label(
+        for session: Session
+    ) -> (title: String, folder: String, path: String, program: String?) {
+        guard let terminal = (session.focused ?? session.allPanels().first)?.terminal else {
+            return ("", "", "", nil)
+        }
+        let path = terminal.session.workingDirectory()
+            .map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
+        let folder = (path as NSString).lastPathComponent
+        let idle = folder.isEmpty ? terminal.session.shellName : folder
+        return (terminal.program ?? idle, folder, path, terminal.program)
+    }
+
+    var dumpFrames: String {
+        var out = "rail=\(sidebarWidth) sidebar=\(sidebar.frame) sessions=\(workspaces.map { $0.sessions.count })\n"
+        out += "content=\(content.frame)\n"
+        for panel in current?.allPanels() ?? [] {
+            out += "panel=\(panel.convert(panel.bounds, to: self)) focused=\(panel.isFocused)\n"
+        }
+        return out
+    }
+}
+
+extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
+    }
+}

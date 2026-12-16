@@ -1,0 +1,199 @@
+import AppKit
+
+/// A panel is the only thing that ever holds a terminal: one shell, one
+/// rounded surface. Splits make more of them; there is no bare-terminal case.
+final class PanelView: NSView {
+    let terminal = TerminalView(frame: .zero)
+    weak var split: SplitNodeView?
+    let id = UUID()
+
+    var isFocused = false {
+        didSet { updateEdge() }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        layer?.backgroundColor = Theme.current.pane.cgColor
+        layer?.borderWidth = 0
+
+        terminal.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(terminal)
+        NSLayoutConstraint.activate([
+            terminal.leadingAnchor.constraint(equalTo: leadingAnchor),
+            terminal.trailingAnchor.constraint(equalTo: trailingAnchor),
+            terminal.topAnchor.constraint(equalTo: topAnchor),
+            terminal.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.backgroundColor = Theme.current.pane.cgColor
+        updateEdge()
+        needsDisplay = true
+    }
+
+    /// Set when this session has more than one panel. Alone, a panel has the
+    /// keyboard by definition and an edge would only be decoration.
+    var isOneOfSeveral = false {
+        didSet { if oldValue != isOneOfSeveral { updateEdge() } }
+    }
+
+    private func updateEdge() {
+        let marked = isFocused && isOneOfSeveral
+        layer?.borderWidth = marked ? 1 : 0
+        layer?.borderColor = marked ? Theme.current.focusRing.cgColor : nil
+    }
+
+    var windowPoint: NSPoint {
+        convert(NSPoint(x: bounds.midX, y: bounds.midY), to: nil)
+    }
+}
+
+/// Two children side by side or stacked, with a gutter you can drag. It draws
+/// nothing: the rounded surfaces are the panels, so nesting stays invisible.
+final class SplitNodeView: NSView {
+    enum Axis {
+        case horizontal   // side by side
+        case vertical     // stacked
+    }
+
+    let axis: Axis
+    var ratio: CGFloat
+    var first: NSView
+    var second: NSView
+    weak var parentSplit: SplitNodeView?
+
+    /// The gap between the two halves. Animated on split so the seam opens
+    /// rather than appearing.
+    var gutter: CGFloat = SplitNodeView.restingGutter
+    static let restingGutter: CGFloat = 8
+
+    init(axis: Axis, ratio: CGFloat, first: NSView, second: NSView) {
+        self.axis = axis
+        self.ratio = ratio
+        self.first = first
+        self.second = second
+        super.init(frame: .zero)
+        addSubview(first)
+        addSubview(second)
+        if let split = first as? SplitNodeView { split.parentSplit = self }
+        if let split = second as? SplitNodeView { split.parentSplit = self }
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+
+    var dividerRect: NSRect {
+        let g = gutter
+        if axis == .horizontal {
+            let w = bounds.width - g
+            let x = (w * ratio).rounded()
+            return NSRect(x: x, y: 0, width: g, height: bounds.height)
+        } else {
+            let h = bounds.height - g
+            let y = (h * ratio).rounded()
+            return NSRect(x: 0, y: y, width: bounds.width, height: g)
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        let b = bounds
+        let g = gutter
+        if axis == .horizontal {
+            let usable = max(0, b.width - g)
+            let firstWidth = (usable * ratio).rounded()
+            first.frame = NSRect(x: 0, y: 0, width: firstWidth, height: b.height)
+            second.frame = NSRect(x: firstWidth + g, y: 0, width: usable - firstWidth, height: b.height)
+        } else {
+            let usable = max(0, b.height - g)
+            let firstHeight = (usable * ratio).rounded()
+            first.frame = NSRect(x: 0, y: 0, width: b.width, height: firstHeight)
+            second.frame = NSRect(x: 0, y: firstHeight + g, width: b.width, height: usable - firstHeight)
+        }
+    }
+
+    // MARK: - Dragging the divider
+
+    private var dragStart: (origin: CGFloat, ratio: CGFloat)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        if dividerRect.contains(local) { return self }
+        return super.hitTest(point)
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(dividerRect, cursor: axis == .horizontal ? .resizeLeftRight : .resizeUpDown)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        dragStart = (axis == .horizontal ? local.x : local.y, ratio)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = dragStart else { return }
+        let local = convert(event.locationInWindow, from: nil)
+        let usable = axis == .horizontal
+            ? max(1, bounds.width - gutter)
+            : max(1, bounds.height - gutter)
+        let delta = (axis == .horizontal ? local.x : local.y) - start.origin
+        let next = start.ratio + delta / usable
+        ratio = min(0.92, max(0.08, next))
+        window?.invalidateCursorRects(for: self)
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragStart = nil
+    }
+}
+
+/// Frame-rate driven easing. The ratio is a property we own, so a timer is the
+/// honest way to animate it — CA can't interpolate custom layout.
+enum Animator {
+    /// Nonzero while panes are moving. Terminals keep their grid until it ends:
+    /// resizing on every frame would send the shell a burst of SIGWINCH and
+    /// leave a trail of half-drawn prompts.
+    private(set) static var running = 0
+
+    static func run(
+        duration: TimeInterval,
+        _ step: @escaping (CGFloat) -> Void,
+        completion: @escaping () -> Void = {}
+    ) {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            step(1)
+            completion()
+            return
+        }
+
+        running += 1
+        let start = CACurrentMediaTime()
+        let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { timer in
+            let progress = min(1, (CACurrentMediaTime() - start) / duration)
+            guard progress >= 1 else { return step(easeOut(progress)) }
+            timer.invalidate()
+            running -= 1
+            step(1)
+            completion()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        step(0)
+    }
+
+    /// Quick off the mark, then a long settle with no overshoot.
+    private static func easeOut(_ t: CGFloat) -> CGFloat {
+        1 - pow(1 - t, 4)
+    }
+}
