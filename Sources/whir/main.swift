@@ -17,5 +17,11 @@ if let appearance = ProcessInfo.processInfo.environment["WHIR_APPEARANCE"] {
 let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
 Fonts.register()
+
+// The Dock icon, from the same art as the site: the pixel w on the field.
+if let url = Bundle.module.url(forResource: "whir", withExtension: "icns"),
+   let icon = NSImage(contentsOf: url) {
+    app.applicationIconImage = icon
+}
 app.setActivationPolicy(ProcessInfo.processInfo.environment["WHIR_BACKGROUND"] == nil ? .regular : .accessory)
 app.run()
