@@ -426,6 +426,7 @@ final class TabHost: NSView {
             )
         }
         sidebar.activeWorkspace = activeWorkspace
+        sidebar.newVersion = MainActor.assumeIsolated { Updates.shared.available }
 
         // With the rail closed nothing else on screen says an agent is stuck.
         let waiting = workspaces.contains { $0.sessions.contains { $0 !== current && $0.activity?.state == .blocked } }

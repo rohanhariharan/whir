@@ -23,8 +23,9 @@ final class SettingsWindow: NSWindowController {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func show() {
+    func show(page: SettingsPage? = nil) {
         guard let window else { return }
+        if let page { UserDefaults.standard.set(page.rawValue, forKey: SettingsPage.key) }
         if !window.isVisible { window.center() }
         guard ProcessInfo.processInfo.environment["WHIR_BACKGROUND"] == nil else { return window.orderBack(nil) }
         showWindow(nil)
@@ -41,7 +42,8 @@ final class SettingsWindow: NSWindowController {
     }
 }
 
-private enum SettingsPage: String, CaseIterable, Identifiable {
+enum SettingsPage: String, CaseIterable, Identifiable {
+    static let key = "whir.settings.page"
     case appearance = "Appearance", behavior = "Behavior", notifications = "Notifications", keyboard = "Keyboard", agents = "Agents"
 
     var id: Self { self }
@@ -69,7 +71,7 @@ private enum SettingsPage: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @Environment(\.colorScheme) private var scheme
-    @AppStorage("whir.settings.page") private var page = SettingsPage.appearance
+    @AppStorage(SettingsPage.key) private var page = SettingsPage.appearance
 
     private var theme: Theme { Theme(isDark: scheme == .dark) }
 

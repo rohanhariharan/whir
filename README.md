@@ -179,6 +179,18 @@ the terminal's font, size and line spacing. Box lines and prompt arrows are
 always drawn from the bundled Fira Code, so they join up in any font. Keyboard
 lists every shortcut. Agents installs the guide that `whir skill install` does.
 
+## Updates
+
+Once a day Whir reads [ptype.app/whir.json](https://ptype.app/whir.json), which
+holds the newest version number. If it is newer than yours, a button in the
+sidebar opens the download page. Nothing is downloaded or installed for you, and
+the request says only that it comes from Whir. Settings → Behavior shows your
+version, checks at once, and can turn the daily check off. A copy run from source
+has no version, so it never checks.
+
+To release: raise the version in `App/Info.plist`, publish the zip, then change
+the number in `whir.json` last.
+
 ## Documents
 
 `⌘O` or `whir open plan.md` shows a Markdown file in a pane, set to be read. Any

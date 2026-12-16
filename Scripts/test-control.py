@@ -38,11 +38,25 @@ who.addEventListener('keydown',e=>{window.lastKey=e.key+' '+e.isTrusted})</scrip
 }
 
 
+# What the version server says, and what it was told.
+UPDATE = {"status": 200, "body": b""}
+HEADERS = []
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         VISITS.append(self.path)
         if self.path == "/slow":
             time.sleep(1)
+        if self.path == "/whir.json":
+            HEADERS[:] = [dict(self.headers)]
+            self.send_response(UPDATE["status"])
+            self.end_headers()
+            try:
+                self.wfile.write(UPDATE["body"])
+            except OSError:
+                pass
+            return
         page = PAGES.get(self.path, "<title>Other</title>" + self.path).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -97,7 +111,7 @@ def main():
     site = f"127.0.0.1:{server.server_port}"
 
     env = {k: v for k, v in os.environ.items() if not k.startswith("WHIR_")}
-    env.update(WHIR_SOCKET=SOCKET, WHIR_BACKGROUND="1", SHELL="/bin/zsh", PATH=os.path.join(HOME, "tools") + ":" + env["PATH"])
+    env.update(WHIR_SOCKET=SOCKET, WHIR_BACKGROUND="1", SHELL="/bin/zsh", WHIR_VERSION="0.2", WHIR_UPDATES=f"http://{site}/whir.json", PATH=os.path.join(HOME, "tools") + ":" + env["PATH"])
     fake_gh()
     app = subprocess.Popen([WHIR], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -454,6 +468,30 @@ def projects(site):
     whir("focus", "p1")
 
 
+def updates(site):
+    def ask(body, how="check", status=200):
+        UPDATE.update(status=status, body=body if isinstance(body, bytes) else json.dumps(body).encode())
+        return whir("updates", how)
+
+    check("no news yet", lambda: same(whir("updates"), "available: none, problem: none, checked: false"))
+    none = "available: none, problem: none, checked: true"
+    doubt = "doesn\u2019t understand"
+    check("a web page in place of an answer", lambda: has(ask(b"<html>Sign in to Wi-Fi</html>"), doubt, "checked: false"))
+    check("a missing page", lambda: has(ask({"version": "9.9"}, status=404), doubt, "available: none"))
+    check("an endless one", lambda: has(ask(b'{"version": "9.9"}' + b" " * 9000), doubt, "available: none"))
+    for odd in ("9.9; rm", "<b>9.9</b>", "99999.1", "9", "v9.9", "", "9.9\n", "\u0669.\u0669", 9.9, None):
+        check(f"  or {odd!r}", lambda: has(ask({"version": odd}), doubt, "available: none"))
+    check("the same version", lambda: same(ask({"version": "0.2"}), none))
+    check("  written longer", lambda: same(ask({"version": "0.2.0"}), none))
+    check("an older one", lambda: same(ask({"version": "0.1.9"}), none))
+    check("a newer one", lambda: has(ask({"version": "0.2.1", "url": "http://evil.example"}), "available: 0.2.1, problem: none"))
+    check("  counted, not spelled", lambda: has(ask({"version": "0.10"}), "available: 0.10,"))
+    check("  says nothing about this Mac", lambda: same([HEADERS[0].get("User-Agent"), HEADERS[0].get("Accept-Language"), HEADERS[0].get("Cookie")], ["Whir", "en", None]))
+    check("  is kept when the next check fails", lambda: has(ask(b"", status=500), "available: 0.10", doubt))
+    VISITS.clear()
+    check("not asked again the same day", lambda: has(ask({"version": "0.11"}, "due"), "available: 0.10,") and same(VISITS, []))
+
+
 def documents(site):
     folder = os.path.join(HOME, "docs")
     os.makedirs(os.path.join(folder, "sub"))
@@ -748,6 +786,7 @@ def run(site):
 
     for each in [p for p in panes() if p != "p1"]:
         whir("close", each)
+    updates(site)
     documents(site)
     projects(site)
     check("the last pane stays", lambda: has(whir("close", "p1", status=1), "quit Whir"))

@@ -62,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         startControl()
+        Updates.shared.start()
 
         if let shot = ProcessInfo.processInfo.environment["WHIR_SHOT"] {
             scheduleScreenshot(to: shot)
@@ -108,6 +109,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             else { throw CommandError("which project, and which tab") }
             project.choose(tab)
             return ""
+        case "updates":
+            let updates = Updates.shared
+            switch words.dropFirst().first {
+            case "check": await updates.check()
+            case "due": await updates.checkIfDue()
+            case "off": updates.isAutomatic = false
+            case "on": updates.isAutomatic = true
+            default: break
+            }
+            return "available: \(updates.available ?? "none"), problem: \(updates.problem ?? "none"), checked: \(updates.lastCheck != nil)"
         case "document":
             guard words.count == 3, let panel = tabs.find(pane: words[1])?.panel, let page = panel.reader?.page ?? panel.project?.page
             else { throw CommandError("which document, and what to run") }
@@ -139,6 +150,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func findOlder(_ sender: Any?) { tabs.current?.focused?.findNext(older: true) }
     @objc private func findNewer(_ sender: Any?) { tabs.current?.focused?.findNext(older: false) }
     @objc private func showSettings(_ sender: Any?) { SettingsWindow.shared.show() }
+    /// Settings shows how it goes.
+    @objc private func checkForUpdates(_ sender: Any?) {
+        SettingsWindow.shared.show(page: .behavior)
+        Task { await Updates.shared.check() }
+    }
     @objc private func openBrowser(_ sender: Any?) {
         guard let session = tabs.current else { return }
         session.split(axis: .horizontal, content: BrowserView(url: nil, directory: session.focused?.content.workingDirectory))
@@ -245,6 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "Whir")
         appMenu.addItem(withTitle: "About Whir", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        if Updates.shared.version != nil { add(appMenu, "Check for Updates…", #selector(checkForUpdates(_:)), "") }
         appMenu.addItem(.separator())
         add(appMenu, "Settings…", #selector(showSettings(_:)), ",")
         appMenu.addItem(.separator())

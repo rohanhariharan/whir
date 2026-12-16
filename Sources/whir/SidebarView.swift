@@ -91,7 +91,17 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     private let newWorkspace = ChromeButton(symbol: "folder.badge.plus", label: "New workspace (⇧⌘N)")
 
     private let openProject = ChromeButton(symbol: "arrow.triangle.branch", label: "Changes, files and history (⌥⌘G)")
+    private let update = FooterButton()
     private let footerHeight: CGFloat = 42
+    /// A newer Whir there is to get.
+    var newVersion: String? {
+        didSet {
+            guard oldValue != newVersion else { return }
+            update.isHidden = newVersion == nil
+            update.title = newVersion.map { "Get Whir \($0)" } ?? ""
+            needsLayout = true
+        }
+    }
 
     private var renameField: InlineField?
     private var renaming: Int?
@@ -121,6 +131,9 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         newWorkspace.onClick = { [weak self] in self?.onNewWorkspace?() }
         openProject.onClick = { [weak self] in self?.onOpenProject?() }
         addSubview(openProject)
+        update.isHidden = true
+        update.onClick = { MainActor.assumeIsolated { Updates.shared.openPage() } }
+        addSubview(update)
         addSubview(newSession)
         addSubview(newWorkspace)
     }
@@ -141,6 +154,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         newWorkspace.frame = NSRect(x: bounds.width - inset - size, y: y, width: size, height: size)
         newSession.frame = NSRect(x: newWorkspace.frame.minX - size - 2, y: y, width: size, height: size)
         openProject.frame = NSRect(x: inset, y: bounds.height - (footerHeight + size) / 2, width: size, height: size)
+        update.frame = NSRect(x: bounds.width - inset - update.width, y: openProject.frame.minY, width: update.width, height: size)
         arrange()
     }
 
