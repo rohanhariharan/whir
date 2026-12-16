@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -103,6 +104,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let path = URL(fileURLWithPath: words[1], relativeTo: URL(fileURLWithPath: request.directory, isDirectory: true)).path
             await capture(to: path)
             return path
+        case "document":
+            guard words.count == 3, let reader = tabs.find(pane: words[1])?.panel.reader else { throw CommandError("which document, and what to run") }
+            return try await reader.inspect(words[2])
         case "frames": return "content=\(window.contentView!.bounds)\nhost=\(tabs.bounds)\n" + tabs.dumpFrames
         case "vt": return tabs.current?.focused?.terminal?.diagnostics ?? "no terminal"
         default: return nil
@@ -128,11 +132,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let session = tabs.current else { return }
         session.split(axis: .horizontal, content: BrowserView(url: nil, directory: session.focused?.content.workingDirectory))
     }
+    @objc private func openDocument(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = ReaderView.extensions.compactMap { UTType(filenameExtension: $0) }
+        panel.directoryURL = tabs.current?.focused?.content.workingDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        panel.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .OK, let url = panel.url, let session = self?.tabs.current, let focused = session.focused else { return }
+            session.open(url, beside: focused)
+        }
+    }
     @objc private func goToWaiting(_ sender: Any?) { if tabs.revealWaiting() == nil { NSSound.beep() } }
     @objc private func browserAddress(_ sender: Any?) { tabs.current?.focused?.browser?.editAddress() }
     @objc private func browserReload(_ sender: Any?) { tabs.current?.focused?.browser?.reload(sender) }
-    @objc private func browserBack(_ sender: Any?) { tabs.current?.focused?.browser?.goBack(sender) }
-    @objc private func browserForward(_ sender: Any?) { tabs.current?.focused?.browser?.goForward(sender) }
+    @objc private func browserBack(_ sender: Any?) {
+        tabs.current?.focused?.browser?.goBack(sender)
+        tabs.current?.focused?.reader?.goBack()
+    }
+    @objc private func browserForward(_ sender: Any?) {
+        tabs.current?.focused?.browser?.goForward(sender)
+        tabs.current?.focused?.reader?.goForward()
+    }
     @objc private func focusLeft(_ sender: Any?) { tabs.current?.focus(direction: .left) }
     @objc private func focusRight(_ sender: Any?) { tabs.current?.focus(direction: .right) }
     @objc private func focusUp(_ sender: Any?) {
@@ -163,6 +182,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 pictures.append((terminal, image, NSSize(width: image.size.width / scale, height: image.size.height / scale)))
             } else if let browser = panel.browser, let image = try? await browser.picture() {
                 pictures.append((browser.web, image, image.size))
+            } else if let reader = panel.reader, let image = try? await reader.picture() {
+                pictures.append((reader.web, image, image.size))
             }
         }
 
@@ -224,6 +245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(fileMenu, "New Session", #selector(newTab(_:)), "t")
         add(fileMenu, "New Workspace", #selector(newWorkspace(_:)), "n", [.command, .shift])
         add(fileMenu, "Close Session", #selector(closeTab(_:)), "W", [.command, .shift])
+        add(fileMenu, "Open Document…", #selector(openDocument(_:)), "o")
         add(fileMenu, "Toggle Sidebar", #selector(toggleSidebar(_:)), "\\", [.command])
         fileMenu.addItem(.separator())
         add(fileMenu, "Next Session", #selector(nextTab(_:)), "]", [.command, .shift])
@@ -289,11 +311,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        let browser = tabs.current?.focused?.browser
+        let browser = tabs.current?.focused?.browser, reader = tabs.current?.focused?.reader
         switch item.action {
         case #selector(browserAddress(_:)), #selector(browserReload(_:)): return browser != nil
-        case #selector(browserBack(_:)): return browser?.web.canGoBack == true
-        case #selector(browserForward(_:)): return browser?.web.canGoForward == true
+        case #selector(browserBack(_:)): return browser?.web.canGoBack == true || reader?.canGoBack == true
+        case #selector(browserForward(_:)): return browser?.web.canGoForward == true || reader?.canGoForward == true
         default: return true
         }
     }

@@ -457,6 +457,9 @@ final class TabHost: NSView {
     ) -> (title: String, folder: String, path: String, program: String?) {
         let panel = session.focused ?? session.allPanels().first
         if let browser = panel?.browser { return (browser.title, "", browser.address, "browser") }
+        if let reader = panel?.reader {
+            return (reader.title, "", (reader.file.path as NSString).abbreviatingWithTildeInPath, "document")
+        }
         guard let terminal = panel?.terminal else { return ("", "", "", nil) }
         let path = terminal.session.workingDirectory()
             .map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""

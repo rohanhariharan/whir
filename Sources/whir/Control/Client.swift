@@ -91,6 +91,8 @@ enum Client {
       list                                  every workspace, session and pane
       split [right|down] [-- command]       open a pane where there is room; prints its name
             --pane p1  --cwd folder  --focus
+      open <file.md>                        show a Markdown file, kept up to date; prints the pane
+            --right|--down  --pane p1  --focus
       new [-- command]                      open a session in the background
             --workspace name  --new-workspace name  --cwd folder  --focus
       send <pane> <text|-> [--enter]        type text; - reads it from a pipe

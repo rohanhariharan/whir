@@ -169,13 +169,7 @@ final class BrowserView: NSView, PaneContent {
     func selectMatch(older: Bool) { find(backwards: older) }
 
     private func find(backwards: Bool) {
-        let options = WKFindConfiguration()
-        options.backwards = backwards
-        options.wraps = true
-        web.find(needle, configuration: options) { [weak self] result in
-            // WebKit says whether, not how many.
-            self?.onSearch?(nil, result.matchFound ? -1 : 0)
-        }
+        web.find(needle, backwards: backwards) { [weak self] found in self?.onSearch?(nil, found ? -1 : 0) }
     }
 
     func endSearch() {
@@ -244,6 +238,14 @@ final class PageView: WKWebView {
     }
 
     override var mouseDownCanMoveWindow: Bool { false }
+
+    /// WebKit says whether there is a match, not how many.
+    func find(_ text: String, backwards: Bool, _ done: @escaping (Bool) -> Void) {
+        let options = WKFindConfiguration()
+        options.backwards = backwards
+        options.wraps = true
+        find(text, configuration: options) { done($0.matchFound) }
+    }
 }
 
 extension BrowserView: NSTextFieldDelegate {

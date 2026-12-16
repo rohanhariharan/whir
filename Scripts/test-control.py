@@ -13,6 +13,7 @@ WHIR = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 
 HOME = tempfile.mkdtemp(prefix="whir-test-", dir="/tmp")
 SOCKET = os.path.join(HOME, "control.sock")
 failures = 0
+VISITS = []
 
 PAGES = {
     "/": """<!doctype html><title>Shop</title><nav aria-label=Main><a href=/two>Second page</a></nav>
@@ -39,6 +40,7 @@ who.addEventListener('keydown',e=>{window.lastKey=e.key+' '+e.isTrusted})</scrip
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        VISITS.append(self.path)
         if self.path == "/slow":
             time.sleep(1)
         page = PAGES.get(self.path, "<title>Other</title>" + self.path).encode()
@@ -111,6 +113,155 @@ def main():
         app.wait(5)
     print(f"{failures} failed" if failures else "all passed")
     return 1 if failures else 0
+
+
+DOCUMENT = """---
+name: plan
+---
+# The plan
+
+Some *words*, `code`, and a [second file](sub/two.md#part-b "there").
+
+| Step | Cost |
+|---|--:|
+| One | $18 |
+
+- [x] done
+- [ ] not yet
+
+```swift
+let x = 1 // note
+```
+
+> [!WARNING]
+> Careful.
+
+## Same name
+## Same name
+
+![here](dot.png) ![away](http://SITE/leak-picture)
+"""
+
+# Everything a document might try. SITE is a server that writes down each visit.
+HOSTILE = """# Title
+<script>document.title='ran'; fetch('http://SITE/leak-script')</script>
+<img src=x onerror="fetch('http://SITE/leak-onerror')">
+<img src="//SITE/leak-relative" alt=rel>
+<iframe src="http://SITE/leak-frame"></iframe>
+<style>@import "http://SITE/leak-import"; h1{background:url(http://SITE/leak-css)}</style>
+<link rel=stylesheet href="http://SITE/leak-link"><link rel=dns-prefetch href="http://SITE/leak-dns">
+<meta http-equiv=refresh content="0;url=http://SITE/leak-refresh"><base href="http://SITE/leak-base/">
+<div style="position:fixed;inset:0;background:url(http://SITE/leak-style)" onclick="x()" id=over class=hljs>Div words</div>
+<svg><image href="http://SITE/leak-svg"/><script>1</script></svg>
+<video src="http://SITE/leak-video" poster="http://SITE/leak-poster"></video>
+<form action="http://SITE/leak-form"><input autofocus><button>Go</button></form>
+<details><summary>More</summary>Inside</details>
+
+[js](javascript:alert(1)) [data](data:text/html,hi) [odd](JaVaScRiPt&colon;alert(1)) [app](x-apple.systempreferences:) [tel](tel:1)
+
+![secret](/etc/passwd) ![shell](file:///bin/sh)
+
+```html
+<script>fetch('http://SITE/leak-code')</script>
+```
+"""
+
+# Shapes that have fooled other cleaners into reading a comment as a tag.
+TWISTED = """<math><mtext><table><mglyph><style><!--</style><img title="--&gt;&lt;img src=1 onerror=fetch('http://SITE/leak-twist')&gt;">
+
+<noscript><p title="</noscript><img src=http://SITE/leak-noscript onerror=x()>">
+
+<a href="http://SITE/leak-a"><form><math><mtext></form><form><mglyph><svg><mtext><textarea><path id="</textarea><img onerror=x() src=http://SITE/leak-b>">
+"""
+
+
+def documents(site):
+    folder = os.path.join(HOME, "docs")
+    os.makedirs(os.path.join(folder, "sub"))
+    plan, two = os.path.join(folder, "plan.md"), os.path.join(folder, "sub", "two.md")
+
+    def write(path, text):
+        with open(path, "w") as file:
+            file.write(text.replace("SITE", site))
+
+    write(plan, DOCUMENT)
+    write(two, "# Two\n\n" + "filler\n\n" * 80 + "## Part B\n\nend\n\n" + "more\n\n" * 80)
+    with open(os.path.join(folder, "dot.png"), "wb") as file:
+        file.write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+
+    page = whir("open", "plan.md", cwd=folder, pane="p1")
+    look = lambda code, pane=None: whir("document", pane or page, code)
+    html = lambda: look("reader.html()")
+
+    def until(test):
+        for _ in range(50):
+            if test():
+                return True
+            time.sleep(0.1)
+        return f"not in time: {html()[:800]}"
+
+    check("open a document", lambda: has(html(), '<h1 id="the-plan">The plan</h1>', "<em>words</em>", "language-yaml", '<div class="wide"><table>'))
+    check("  beside you, without the keyboard", lambda: same([panes()["p1"]["focused"], panes()[page]["kind"], panes()[page]["file"]], [True, "document", os.path.realpath(plan) if panes()[page]["file"].startswith("/private") else plan]))
+    check("  code has colours", lambda: has(html(), 'hljs-keyword">let', 'hljs-comment">// note'))
+    check("  tasks, callouts and repeated headings", lambda: has(html(), 'class="task"', 'class="warning"><strong>Warning</strong>', 'id="same-name"', 'id="same-name-1"'))
+    check("  a picture on this Mac shows", lambda: until(lambda: look("document.querySelector('img').naturalWidth") == "1"))
+    check("  one on the web is a link", lambda: has(html(), f'href="http://{site}/leak-picture"', ">away</a>") if html().count("<img") == 1 else html())
+    check("open it again: the same pane", lambda: same(whir("open", plan, pane="p1"), page))
+
+    long = "# Long\n\n" + "".join(f"Paragraph {n}\n\n" for n in range(200))
+    write(plan, long)
+    check("follows the file", lambda: until(lambda: "Paragraph 199" in html()))
+    look("document.documentElement.style.scrollBehavior = 'auto', scrollTo(0, 3000), 1")
+    top = "[...document.querySelectorAll('article > *')].find(x => x.getBoundingClientRect().bottom > 0)"
+    before = look(f"{top}.textContent + ' ' + Math.round({top}.getBoundingClientRect().top)")
+    write(plan, long.replace("# Long", "# Long\n\nNew words at the top, pushing the rest down.\n\n- one\n- two"))
+    check("  and shows the change", lambda: until(lambda: "New words" in html()))
+    check("  without losing your place", lambda: same(look(f"{top}.textContent + ' ' + Math.round({top}.getBoundingClientRect().top)"), before))
+    check("  replacing only what changed", lambda: same(look("document.querySelectorAll('.changed').length"), "2"))
+    write(plan + ".new", "# Replaced")
+    os.replace(plan + ".new", plan)
+    check("  also when it is replaced", lambda: until(lambda: "Replaced" in html()))
+    os.remove(plan)
+    check("says when it is deleted", lambda: until(lambda: panes()[page]["state"] == "failed"))
+    check("  and keeps the words", lambda: has(html(), "Replaced"))
+    write(plan, DOCUMENT)
+    check("  until it is back", lambda: until(lambda: panes()[page]["state"] == "idle" and "The plan" in html()))
+    write(plan, "")
+    time.sleep(1.5)
+    write(plan, DOCUMENT)
+    check("an empty file is fine", lambda: until(lambda: "The plan" in html()))
+
+    write(os.path.join(folder, "bad.md"), HOSTILE)
+    VISITS.clear()
+    bad = whir("open", "bad.md", cwd=folder, pane="p1")
+    time.sleep(1.5)
+    check("a hostile document reaches nothing", lambda: same(VISITS, []))
+    write(os.path.join(folder, "twisted.md"), TWISTED)
+    twisted = whir("open", "twisted.md", cwd=folder, pane="p1")
+    time.sleep(1)
+    check("  nor does a twisted one", lambda: same([VISITS, look("document.querySelectorAll('article :is(math, svg, style, form, textarea, [onerror])').length", twisted)], [[], "0"]))
+    whir("close", twisted)
+    shown = look("reader.html()", bad)
+    check("  and keeps no code", lambda: True if not [w for w in (
+        "onerror", "onclick", "<iframe", "<svg", "<style", "<meta", "<link", "<base", "<form", "<button", "<video", "style=",
+        'id="over"', "hljs\">Div", 'href="javascript', 'href="data', 'href="x-apple', 'href="tel') if w in shown.split("<pre>")[0]] else shown)
+    check("  only its words", lambda: has(shown, "Title", "Div words", "<summary>More</summary>", "Inside", "<a>js</a>", "<a>data</a>", "<a>odd</a>", "leak-code"))
+    check("  and no file but a picture", lambda: same(look("[...document.images].filter(x => x.naturalWidth).length", bad), "0"))
+    check("  nor can it run any", lambda: same(look("document.title", bad), ""))
+    whir("close", bad)
+
+    write(plan, "[line](main.swift:12) [site](example.com) [folder](/tmp)")
+    check("a line in a file is a link to it", lambda: until(lambda: "docs/main.swift:12" in look("document.querySelector('a').href")))
+    with open(os.path.join(folder, "note.txt"), "w") as file:
+        file.write("hi")
+    check("not a document", lambda: has(whir("open", "note.txt", cwd=folder, status=1), "isn't one"))
+    check("no such file", lambda: has(whir("open", "nope.md", cwd=folder, status=1), "there is no file"))
+    check("a web address", lambda: has(whir("open", "localhost:3000", status=1), "whir browser open"))
+    check("can't be typed in", lambda: has(whir("send", page, "hi", status=1), "can't be typed in"))
+    check("or read here", lambda: has(whir("read", page, status=1), "plan.md"))
+    check("or driven", lambda: has(whir("browser", "click", page, "a", status=1), "is a document"))
+    check("picture of a document", lambda: os.path.getsize(whir("screenshot", page, "doc.png", cwd=HOME)) > 5000 or "blank?")
+    whir("close", page)
 
 
 def run(site):
@@ -310,6 +461,7 @@ def run(site):
 
     for each in [p for p in panes() if p != "p1"]:
         whir("close", each)
+    documents(site)
     check("the last pane stays", lambda: has(whir("close", "p1", status=1), "quit Whir"))
     print("pictures:", HOME)
 

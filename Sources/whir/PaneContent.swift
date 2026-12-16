@@ -1,7 +1,7 @@
 import AppKit
 
-/// What a panel can hold: a terminal or a browser. The panel, the split tree and
-/// the sidebar only know this much about either.
+/// What a panel can hold: a terminal, a browser or a document. The panel, the
+/// split tree and the sidebar only know this much about them.
 protocol PaneContent: NSView {
     /// The keyboard arrived here, by a click or otherwise.
     var onFocus: (() -> Void)? { get set }

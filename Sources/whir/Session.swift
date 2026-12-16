@@ -96,7 +96,11 @@ final class Session: NSView {
         }
         panel.terminal?.onOpenPage = { [weak self, weak panel] url in
             guard let self, let panel else { return }
-            self.split(panel, axis: .horizontal, content: BrowserView(url: url, directory: panel.content.workingDirectory))
+            self.open(url, beside: panel)
+        }
+        panel.reader?.onOpenPage = { [weak self, weak panel] url in
+            guard let self, let panel else { return }
+            self.open(url, beside: panel)
         }
         // A link that asks for a window of its own gets a panel instead.
         panel.browser?.onOpen = { [weak self, weak panel] fresh in
@@ -104,6 +108,16 @@ final class Session: NSView {
             let focus = self.focused === panel
             self.split(panel, axis: panel.bounds.width > panel.bounds.height ? .horizontal : .vertical, content: fresh, focus: focus)
         }
+    }
+
+    /// A page or a document, where there is room for it.
+    @discardableResult
+    func open(_ url: URL, beside target: PanelView, focus: Bool = true) -> PanelView? {
+        let directory = target.content.workingDirectory
+        let content: PaneContent = ReaderView.reads(url)
+            ? ReaderView(file: url, directory: directory) : BrowserView(url: url, directory: directory)
+        let room = room(beside: target)
+        return split(room.panel, axis: room.axis, content: content, focus: focus)
     }
 
     /// The most urgent thing happening in any panel.

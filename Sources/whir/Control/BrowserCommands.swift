@@ -121,7 +121,7 @@ extension CommandRunner {
     /// The one named, or the only one beside the caller.
     private func target(_ arguments: inout Arguments, _ call: Call) throws -> (id: String, browser: BrowserView) {
         if let id = arguments.nextPane() {
-            guard let browser = try place(id).panel.browser else { throw CommandError("\(id) is a terminal, not a browser") }
+            guard let browser = try place(id).panel.browser else { throw CommandError("\(id) is a \(try place(id).panel.kind), not a browser") }
             return (id, browser)
         }
         let nearby = try here(call).session.allPanels().filter { $0.browser != nil }

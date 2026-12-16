@@ -152,6 +152,19 @@ the terminal's font, size and line spacing. Box lines and prompt arrows are
 always drawn from the bundled Fira Code, so they join up in any font. Keyboard
 lists every shortcut. Agents installs the guide that `whir skill install` does.
 
+## Documents
+
+`⌘O` or `whir open plan.md` shows a Markdown file in a pane, set to be read. It
+follows the file, so you can read a plan while an agent edits it: only what
+changed is replaced, and your place is kept. `⌘[` and `⌘]` go between documents
+you reach by links, and `⌘F` finds.
+
+A document may come from anywhere, so it can't do anything. Its page has
+scripting turned off and may load only pictures on this Mac; a picture on the
+web becomes a link, because fetching it would tell its server you were reading.
+A link to any other kind of file points it out in Finder. Markdown is parsed by
+marked and coloured by highlight.js, bundled by `Scripts/build-markdown.sh`.
+
 ## Browser
 
 | binding | action |

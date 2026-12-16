@@ -1,0 +1,98 @@
+body {
+  margin: 0;
+  color: var(--ink);
+  background: var(--pane);
+  font: 15px/1.62 -apple-system, system-ui, sans-serif;
+  -webkit-text-size-adjust: none;
+}
+article { max-width: 720px; margin: 0 auto; padding: 14px 32px 96px; overflow-wrap: break-word; }
+article > :first-child { margin-top: 0; }
+::selection { background: var(--selection); }
+
+h1, h2, h3, h4, h5, h6 { margin: 1.8em 0 0.6em; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+h1 { font-size: 1.85em; letter-spacing: -0.02em; }
+h2 { font-size: 1.4em; }
+h3 { font-size: 1.15em; }
+h4, h5, h6 { font-size: 1em; }
+h6 { color: var(--secondary); }
+h1 + *, h2 + *, h3 + *, h4 + * { margin-top: 0; }
+
+p, ul, ol, dl, pre, blockquote, details, figure, .wide { margin: 0 0 1em; }
+ul, ol { padding-left: 1.6em; }
+li { margin: 0.28em 0; }
+li > ul, li > ol, li > p { margin-bottom: 0.4em; }
+li::marker { color: var(--tertiary); }
+li.task { list-style: none; }
+/* Drawn here, since a checkbox nobody can change is greyed out by default. */
+li.task input {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin: 0 0.55em 0 calc(-14px - 0.55em);
+  border: 1.5px solid var(--tertiary);
+  border-radius: 4px;
+  vertical-align: -2px;
+}
+li.task input:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+li.task input:checked::after {
+  content: "";
+  display: block;
+  width: 3px;
+  height: 6px;
+  margin: 0.5px auto 0;
+  border: solid var(--pane);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+dt { font-weight: 600; }
+dd { margin: 0 0 0.6em 1.4em; }
+hr { margin: 2em 0; border: 0; border-top: 1px solid var(--line); }
+summary { font-weight: 500; }
+small, figcaption { color: var(--secondary); }
+mark { color: inherit; background: var(--match); }
+img { max-width: 100%; height: auto; border-radius: 6px; }
+
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
+a:hover { text-decoration-color: currentColor; }
+
+code, kbd, samp, pre { font-family: ui-monospace, Menlo, monospace; font-size: 0.875em; }
+:not(pre) > code, kbd { padding: 0.14em 0.36em; border-radius: 5px; background: var(--raised); }
+pre { padding: 12px 15px; border-radius: 9px; background: var(--raised); line-height: 1.5; overflow-x: auto; tab-size: 4; }
+pre code { font-size: inherit; }
+
+blockquote { padding-left: 1em; border-left: 3px solid var(--line); color: var(--secondary); }
+blockquote > :last-child { margin-bottom: 0; }
+blockquote:is(.note, .tip, .important, .warning, .caution) { color: inherit; }
+blockquote > strong:first-child { display: block; color: var(--kind, inherit); }
+.note { --kind: var(--blue); border-color: var(--blue); }
+.tip { --kind: var(--green); border-color: var(--green); }
+.important { --kind: var(--magenta); border-color: var(--magenta); }
+.warning { --kind: var(--yellow); border-color: var(--yellow); }
+.caution { --kind: var(--red); border-color: var(--red); }
+
+.wide { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 0.94em; }
+th, td { padding: 7px 18px 7px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { font-weight: 600; }
+[align="center"] { text-align: center; }
+[align="right"] { text-align: right; }
+
+.hljs-comment, .hljs-quote { color: var(--tertiary); }
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-doctag { color: var(--magenta); }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-symbol { color: var(--green); }
+.hljs-number, .hljs-type, .hljs-built_in, .hljs-title.class_, .hljs-variable.constant_ { color: var(--yellow); }
+.hljs-title, .hljs-section, .hljs-attr, .hljs-name, .hljs-selector-class, .hljs-selector-id { color: var(--blue); }
+.hljs-variable, .hljs-template-variable, .hljs-attribute, .hljs-property, .hljs-link { color: var(--cyan); }
+.hljs-deletion { color: var(--red); }
+.hljs-meta { color: var(--secondary); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
+
+/* What an agent has just rewritten. */
+@keyframes changed { from { background-color: var(--selection); } }
+.changed { animation: changed 1.6s ease-out; border-radius: 6px; }
+pre.changed { border-radius: 9px; }
+@media (prefers-reduced-motion: reduce) { .changed { animation-timing-function: steps(1, end); } }

@@ -6,6 +6,7 @@ extension CommandRunner {
         switch name {
         case "list": return try list(&arguments, call)
         case "split", "panel": return try split(&arguments, call)
+        case "open": return try await open(&arguments, call)
         case "new": return try new(&arguments, call)
         case "tab", "workspace", "sidebar", "settings": return try window(name, &arguments)
         case "send": return try await send(&arguments, call)
@@ -27,6 +28,7 @@ extension CommandRunner {
             if let failure = browser.failure { return ("failed", failure.components(separatedBy: "\n")[0]) }
             return (browser.web.isLoading ? "loading" : "idle", "")
         }
+        if let reader = panel.reader { return reader.problem.map { ("failed", $0) } ?? ("idle", "") }
         guard let terminal = panel.terminal else { return ("idle", "") }
         if let activity = terminal.activity {
             let names: [AgentState: String] = [
@@ -54,23 +56,26 @@ extension CommandRunner {
                     let (state, message) = state(of: panel)
                     let directory = panel.content.workingDirectory ?? ""
                     var entry: [String: Any] = [
-                        "id": panel.id, "kind": panel.browser == nil ? "terminal" : "browser", "title": panel.content.title,
+                        "id": panel.id, "kind": panel.kind, "title": panel.content.title,
                         "directory": directory, "state": state, "focused": visible && panel === session.focused,
                     ]
                     if !message.isEmpty { entry["message"] = message }
                     if let program = panel.terminal?.session.foregroundProgram() { entry["program"] = program }
                     if let browser = panel.browser { entry["url"] = browser.address }
+                    if let reader = panel.reader { entry["file"] = reader.file.path }
                     panes.append(entry)
 
                     var words = ["    \(panel.id)"]
                     if let browser = panel.browser {
                         words += ["browser", browser.address.isEmpty ? "(empty)" : browser.address]
                         if browser.failure == nil, !browser.address.isEmpty { words.append(browser.title) }
+                    } else if let reader = panel.reader {
+                        words += ["document", (reader.file.path as NSString).abbreviatingWithTildeInPath]
                     } else {
                         words.append(entry["program"] as? String ?? panel.terminal?.session.shellName ?? "shell")
                         words.append((directory as NSString).abbreviatingWithTildeInPath)
                     }
-                    if panel.browser == nil || state != "idle" { words.append(message.isEmpty ? state : "\(state): \(message)") }
+                    if panel.terminal != nil || state != "idle" { words.append(message.isEmpty ? state : "\(state): \(message)") }
                     if panel.id == call.request.pane { words.append("(this pane)") }
                     lines.append(words.joined(separator: "  "))
                 }
@@ -125,6 +130,44 @@ extension CommandRunner {
         if focus { tabs.reveal(fresh, in: target.session) }
         if let command { terminal.run(command) }
         return Reply(text: fresh.id, json: ["pane": fresh.id, "session": target.session.id])
+    }
+
+    /// Show a document to the person. The caller can read the file itself.
+    private func open(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
+        var target = try arguments.option("--pane").map(place) ?? here(call)
+        let focus = arguments.flag("--focus")
+        let side: SplitNodeView.Axis? = arguments.flag("--down") ? .vertical : arguments.flag("--right") ? .horizontal : nil
+        let name = try arguments.next("Markdown file")
+        try arguments.finish()
+
+        let file = call.url(forPath: name)
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            let isAddress = BrowserView.url(from: name, directory: nil, searching: false).map { !$0.isFileURL } ?? false
+            throw CommandError(
+                isAddress && !ReaderView.reads(file)
+                    ? "'\(name)' is a web address; use `whir browser open \(name)`" : "there is no file at \(file.path)"
+            )
+        }
+        guard ReaderView.reads(file) else { throw CommandError("whir open shows Markdown files, and \(file.lastPathComponent) isn't one") }
+        _ = try ReaderView.text(of: file)
+
+        // Asked for again, it is the same document, not another pane.
+        let fresh: PanelView
+        if let open = target.session.allPanels().first(where: { $0.reader?.file == file }) {
+            fresh = open
+            open.reader?.refresh()
+        } else {
+            let axis = side ?? findRoom(&target)
+            let reader = ReaderView(file: file, directory: target.panel.content.workingDirectory)
+            guard let made = target.session.split(target.panel, axis: axis, content: reader, focus: false) else {
+                throw CommandError("could not open it beside \(target.panel.id)")
+            }
+            fresh = made
+        }
+        if focus { tabs.reveal(fresh, in: target.session) }
+        let reader = fresh.reader!
+        try await poll(every: 0.05, timeout: 10, call) { reader.isSettled ? () : nil }
+        return Reply(text: fresh.id, json: ["pane": fresh.id, "file": file.path])
     }
 
     private func new(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
@@ -225,6 +268,7 @@ extension CommandRunner {
         let lines = try arguments.number("--lines").map { max(1, Int(min($0, 1e9))) }
         let all = arguments.flag("--all")
         try arguments.finish()
+        if let reader = panel.reader { throw CommandError("\(id) is a document; read the file itself: \(reader.file.path)") }
         guard let terminal = panel.terminal else {
             throw CommandError("\(id) is a browser; use `whir browser snapshot \(id)` or `whir browser text \(id)`")
         }
@@ -248,6 +292,7 @@ extension CommandRunner {
             throw CommandError("wait for one thing at a time: --text, --quiet or --exit", status: .usage)
         }
         let panel = try place(id).panel
+        guard panel.reader == nil || exit else { throw CommandError("\(id) is a document; there is nothing to wait for") }
         guard panel.browser == nil || exit else {
             throw CommandError("\(id) is a browser; use `whir browser wait \(id)`")
         }
@@ -255,7 +300,7 @@ extension CommandRunner {
         var since: Date?
         return try await poll(timeout: timeout, call) { () -> Reply? in
             guard let panel = self.tabs.find(pane: id)?.panel, let terminal = panel.terminal ?? nil else {
-                if panel.browser != nil, self.tabs.find(pane: id) != nil { return nil }
+                if panel.terminal == nil, self.tabs.find(pane: id) != nil { return nil }
                 if exit { return Reply(text: "closed", json: ["pane": id, "state": "closed"]) }
                 throw CommandError("\(id) was closed")
             }
@@ -294,7 +339,9 @@ extension CommandRunner {
         let file = arguments.next()
         try arguments.finish()
         let image: NSImage?
-        if let browser = place.panel.browser { image = try await browser.picture() } else { image = place.panel.terminal?.snapshotImage() }
+        if let browser = place.panel.browser { image = try await browser.picture() }
+        else if let reader = place.panel.reader { image = try await reader.picture() }
+        else { image = place.panel.terminal?.snapshotImage() }
         let url = file.map(call.url) ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("whir-\(place.panel.id)-\(Int(Date().timeIntervalSince1970)).png")
         guard let tiff = image?.tiffRepresentation, let data = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {

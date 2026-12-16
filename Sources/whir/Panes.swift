@@ -1,13 +1,16 @@
 import AppKit
 
-/// A panel is the only thing that ever holds a terminal or a browser: one of
-/// them, one rounded surface. Splits make more; nothing is ever shown bare.
+/// A panel is the only thing that ever holds a terminal, a browser or a
+/// document: one of them, one rounded surface. Splits make more; nothing is ever shown bare.
 final class PanelView: NSView {
     let content: PaneContent
     /// What commands call this panel.
     let id = ShortID.next("p")
     var terminal: TerminalView? { content as? TerminalView }
     var browser: BrowserView? { content as? BrowserView }
+    var reader: ReaderView? { content as? ReaderView }
+    /// What it is, for commands and for saying what can't be done with it.
+    var kind: String { browser != nil ? "browser" : reader != nil ? "document" : "terminal" }
     private var findBar: FindBar?
     weak var split: SplitNodeView?
 
@@ -88,7 +91,7 @@ final class PanelView: NSView {
         let width = min(FindBar.size.width, bounds.width - 16)
         findBar?.frame = NSRect(
             x: bounds.width - width - 8,
-            y: bounds.height - FindBar.size.height - 8 - (browser == nil ? 0 : BrowserView.barHeight),
+            y: bounds.height - FindBar.size.height - 8 - (terminal != nil ? 0 : BrowserView.barHeight),
             width: width, height: FindBar.size.height
         )
     }

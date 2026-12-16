@@ -1,6 +1,6 @@
 ---
 name: whir
-description: Control the Whir terminal you are running in. Use it to run commands or other agents in panes beside you, read what they print, wait for them to finish, and open and drive web pages in a browser pane. Available when the WHIR_PANE environment variable is set.
+description: Control the Whir terminal you are running in. Use it to run commands or other agents in panes beside you, read what they print, wait for them to finish, show the person a Markdown file as a formatted page, and open and drive web pages in a browser pane. Available when the WHIR_PANE environment variable is set.
 ---
 
 # Working in Whir
@@ -76,6 +76,23 @@ yours. Use `--quiet` for those.
 
 If it ends `waiting`, read the question. Answer only what you were trusted to
 decide, and pass anything else on to the person.
+
+## Showing a document
+
+When you have written something for the person to read, such as a plan, a report
+or a review, put it in a Markdown file and show it to them:
+
+```sh
+whir open plan.md                        # opens beside you; prints its name
+```
+
+It is formatted, and it follows the file: edit the file and the page changes,
+without losing their place. Opening it again finds the same pane. Links to other
+Markdown files work, and so do pictures on this Mac. Pictures on the web become
+links, raw HTML is limited, and scripts never run.
+
+The pane is for them. To read the document yourself, read the file. Leave it
+open when you finish, unless they have moved on from it.
 
 ## Browser
 
