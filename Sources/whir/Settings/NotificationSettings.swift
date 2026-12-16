@@ -1,94 +1,18 @@
-import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Settings window (⌘,). Each tab is one `add` below.
-final class SettingsWindow: NSWindowController {
-    static let shared = SettingsWindow()
-
-    private init() {
-        let tabs = NSTabViewController()
-        tabs.tabStyle = .toolbar
-
-        func add<Content: View>(_ title: String, symbol: String, _ content: Content) {
-            let host = NSHostingController(rootView: content)
-            host.sizingOptions = .preferredContentSize
-            host.title = title
-            let item = NSTabViewItem(viewController: host)
-            item.label = title
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-            tabs.addTabViewItem(item)
-        }
-        add("Notifications", symbol: "bell", NotificationSettings(sounds: .shared))
-        add("Keyboard", symbol: "keyboard", KeyboardSettings())
-        add("Agents", symbol: "sparkles", AgentSettings())
-
-        let window = NSWindow(contentViewController: tabs)
-        window.styleMask = [.titled, .closable]
-        window.toolbarStyle = .preference
-        window.isReleasedWhenClosed = false
-        super.init(window: window)
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    func show() {
-        guard let window else { return }
-        if !window.isVisible { window.center() }
-        showWindow(nil)
-        window.makeKeyAndOrderFront(nil)
-    }
-}
-
-private struct AgentSettings: View {
-    @State private var allowsControl = Preferences.allowsControl
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("Let programs control Whir", isOn: $allowsControl)
-                    .onChange(of: allowsControl) { _, value in Preferences.allowsControl = value }
-            } footer: {
-                Text("Agents can open, read and type into any pane, and use pages you are signed in to in Whir's browser.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .formStyle(.grouped)
-        .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-private struct KeyboardSettings: View {
-    @State private var optionIsMeta = Preferences.optionIsMeta
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("Use Option as Meta", isOn: $optionIsMeta)
-                    .onChange(of: optionIsMeta) { _, value in Preferences.optionIsMeta = value }
-            } footer: {
-                Text("For shortcuts such as ⌥B to move back a word. Option then stops typing accents and symbols.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .formStyle(.grouped)
-        .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-private struct NotificationSettings: View {
+struct NotificationSettings: View {
     @ObservedObject var sounds: Sounds
+    @Environment(\.colorScheme) private var scheme
     @State private var problem: String?
+
+    private var theme: Theme { Theme(isDark: scheme == .dark) }
 
     var body: some View {
         Form {
             Section {
                 ForEach(AgentEvent.allCases) { event in
-                    LabeledContent(event.title) {
+                    LabeledContent {
                         HStack(spacing: 8) {
                             picker(for: event)
                             Button { sounds.play(event) } label: {
@@ -99,22 +23,39 @@ private struct NotificationSettings: View {
                             .help("Play")
                             .accessibilityLabel("Play the sound for \(event.title)")
                         }
+                    } label: {
+                        Label {
+                            Text(event.title)
+                        } icon: {
+                            // The same mark the sidebar shows.
+                            Image(systemName: event.symbol)
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(Color(theme.pane), Color(event.color(theme)))
+                                .font(.system(size: 15, weight: .semibold))
+                        }
                     }
-                }
-                LabeledContent("Volume") {
-                    Slider(value: $sounds.volume, in: 0.05...1)
-                        .frame(width: 180)
-                        .accessibilityLabel("Volume")
                 }
             } footer: {
                 Text("You won’t hear these from the pane you’re typing in.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            Section {
+                LabeledContent("Volume") {
+                    Slider(value: $sounds.volume, in: 0.05...1) {
+                        Text("Volume")
+                    } minimumValueLabel: {
+                        Image(systemName: "speaker.fill")
+                    } maximumValueLabel: {
+                        Image(systemName: "speaker.wave.3.fill")
+                    }
+                    .labelsHidden()
+                    .imageScale(.small)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 220)
+                }
+            }
         }
-        .formStyle(.grouped)
-        .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
         .alert("That sound can’t be used", isPresented: .constant(problem != nil)) {
             Button("OK") { problem = nil }
         } message: {
@@ -176,6 +117,24 @@ private struct NotificationSettings: View {
             sounds.play(event)
         } catch {
             problem = error.localizedDescription
+        }
+    }
+}
+
+private extension AgentEvent {
+    var symbol: String {
+        switch self {
+        case .blocked: return "exclamationmark.circle.fill"
+        case .done: return "checkmark.circle.fill"
+        case .error: return "xmark.circle.fill"
+        }
+    }
+
+    func color(_ theme: Theme) -> NSColor {
+        switch self {
+        case .blocked: return theme.waiting
+        case .done: return theme.finished
+        case .error: return theme.failed
         }
     }
 }

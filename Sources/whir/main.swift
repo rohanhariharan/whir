@@ -12,6 +12,8 @@ let app = NSApplication.shared
 
 if let appearance = ProcessInfo.processInfo.environment["WHIR_APPEARANCE"] {
     app.appearance = NSAppearance(named: appearance == "light" ? .aqua : .darkAqua)
+} else {
+    Preferences.applyAppearance()
 }
 
 let delegate = MainActor.assumeIsolated { AppDelegate() }

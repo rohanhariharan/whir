@@ -1,26 +1,99 @@
-import Foundation
+import AppKit
 
 /// Settings that are not about sound.
 enum Preferences {
+    private static let defaults = UserDefaults.standard
     private static let optionKey = "whir.keyboard.optionIsMeta"
 
     /// Option either types accents and symbols, as it does everywhere on a Mac,
     /// or acts as Meta for shortcuts in shells and editors. It can't do both.
     static var optionIsMeta: Bool {
-        get { UserDefaults.standard.bool(forKey: optionKey) }
-        set { UserDefaults.standard.set(newValue, forKey: optionKey) }
+        get { defaults.bool(forKey: optionKey) }
+        set { defaults.set(newValue, forKey: optionKey) }
     }
 
     private static let controlKey = "whir.agents.allowsControl"
 
     /// Whether commands are answered at all.
     static var allowsControl: Bool {
-        get { UserDefaults.standard.object(forKey: controlKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: controlKey) }
+        get { defaults.object(forKey: controlKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: controlKey) }
+    }
+
+    // MARK: - Appearance
+
+    enum Appearance: String, CaseIterable {
+        case system, light, dark
+
+        var name: NSAppearance.Name? {
+            switch self {
+            case .system: return nil
+            case .light: return .aqua
+            case .dark: return .darkAqua
+            }
+        }
+    }
+
+    private static let appearanceKey = "whir.appearance"
+
+    static var appearance: Appearance {
+        get { defaults.string(forKey: appearanceKey).flatMap(Appearance.init) ?? .system }
+        set {
+            defaults.set(newValue.rawValue, forKey: appearanceKey)
+            applyAppearance()
+        }
+    }
+
+    static func applyAppearance() {
+        NSApp.appearance = appearance.name.flatMap { NSAppearance(named: $0) }
+    }
+
+    // MARK: - Terminal text
+
+    /// Posted when terminals need to measure their text again.
+    static let textChanged = Notification.Name("whir.textChanged")
+
+    private static let familyKey = "whir.text.family"
+    private static let sizeKey = "whir.text.size"
+    private static let spacingKey = "whir.text.lineSpacing"
+
+    static let textSizes: ClosedRange<Double> = 9...28
+    static let defaultTextSize = 13.0
+    static let lineSpacings: ClosedRange<Double> = 1...1.6
+    /// A little more than the font asks for: dense output stays readable.
+    static let defaultLineSpacing = 1.1
+
+    /// The font family, or nil for the one Whir comes with.
+    static var textFamily: String? {
+        get { defaults.string(forKey: familyKey) }
+        set { set(newValue, familyKey) }
+    }
+
+    static var textSize: Double {
+        get { number(sizeKey, in: textSizes) ?? defaultTextSize }
+        set { set(newValue, sizeKey) }
+    }
+
+    /// How tall a line is, as a multiple of what the font asks for.
+    static var lineSpacing: Double {
+        get { number(spacingKey, in: lineSpacings) ?? defaultLineSpacing }
+        set { set(newValue, spacingKey) }
+    }
+
+    private static func set(_ value: Any?, _ key: String) {
+        defaults.set(value, forKey: key)
+        NotificationCenter.default.post(name: textChanged, object: nil)
+    }
+
+    /// Kept in range, since `defaults write` can put anything here.
+    private static func number(_ key: String, in range: ClosedRange<Double>) -> Double? {
+        guard defaults.object(forKey: key) != nil else { return nil }
+        let value = defaults.double(forKey: key)
+        return value > 0 ? min(max(value, range.lowerBound), range.upperBound) : nil
     }
 
     static func registerDefaults() {
         // Holding a key in a terminal repeats it. The accent menu would stop that.
-        UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
+        defaults.register(defaults: ["ApplePressAndHoldEnabled": false])
     }
 }

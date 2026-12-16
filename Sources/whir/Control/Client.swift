@@ -60,16 +60,23 @@ enum Client {
         Bundle.module.url(forResource: "guide", withExtension: "md").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
     }
 
-    /// Where Claude Code looks for skills; other agents take a folder of their own.
+    /// Where Claude Code and OpenCode look for skills; other agents take a
+    /// folder of their own.
+    static let skillFolder = "~/.claude/skills"
+
+    static func skillFile(in folder: String) -> URL {
+        URL(fileURLWithPath: (folder as NSString).expandingTildeInPath).appendingPathComponent("whir/SKILL.md")
+    }
+
+    static func installSkill(at file: URL) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try guide.write(to: file, atomically: true, encoding: .utf8)
+    }
+
     private static func skill(_ words: [String]) -> Int32 {
         guard words.first == "install", words.count <= 2 else { return fail("say `whir skill install [folder]`", 2) }
-        let folder = URL(fileURLWithPath: ((words.dropFirst().first ?? "~/.claude/skills") as NSString).expandingTildeInPath)
-            .appendingPathComponent("whir", isDirectory: true)
-        let file = folder.appendingPathComponent("SKILL.md")
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try guide.write(to: file, atomically: true, encoding: .utf8)
-        } catch { return fail("could not write \(file.path): \(error.localizedDescription)", 1) }
+        let file = skillFile(in: words.dropFirst().first ?? skillFolder)
+        do { try installSkill(at: file) } catch { return fail("could not write \(file.path): \(error.localizedDescription)", 1) }
         print(file.path)
         return 0
     }

@@ -96,6 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func develop(_ words: [String], _ request: ControlRequest) async throws -> String? {
         switch words.first {
         case "shot":
+            if words.count == 3, words[1] == "settings" {
+                return try SettingsWindow.shared.capture(to: words[2])
+            }
             guard words.count == 2 else { throw CommandError("say where to save it", status: .usage) }
             let path = URL(fileURLWithPath: words[1], relativeTo: URL(fileURLWithPath: request.directory, isDirectory: true)).path
             await capture(to: path)
@@ -207,7 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let main = NSMenu()
 
         let appItem = NSMenuItem()
-        let appMenu = NSMenu()
+        let appMenu = NSMenu(title: "Whir")
         appMenu.addItem(withTitle: "About Whir", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         add(appMenu, "Settings…", #selector(showSettings(_:)), ",")
@@ -223,7 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(fileMenu, "Close Session", #selector(closeTab(_:)), "W", [.command, .shift])
         add(fileMenu, "Toggle Sidebar", #selector(toggleSidebar(_:)), "\\", [.command])
         fileMenu.addItem(.separator())
-        add(fileMenu, "Next Tab", #selector(nextTab(_:)), "]", [.command, .shift])
+        add(fileMenu, "Next Session", #selector(nextTab(_:)), "]", [.command, .shift])
         fileItem.submenu = fileMenu
         main.addItem(fileItem)
 
@@ -233,7 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(paneMenu, "Split Down", #selector(splitDown(_:)), "D")
         add(paneMenu, "Open Browser", #selector(openBrowser(_:)), "b", [.command, .shift])
         paneMenu.addItem(.separator())
-        add(paneMenu, "Close Panel", #selector(closePanel(_:)), "w")
+        add(paneMenu, "Close Pane", #selector(closePanel(_:)), "w")
         paneMenu.addItem(.separator())
         add(paneMenu, "Focus Left", #selector(focusLeft(_:)), String(UnicodeScalar(NSLeftArrowFunctionKey)!), [.command, .option])
         add(paneMenu, "Focus Right", #selector(focusRight(_:)), String(UnicodeScalar(NSRightArrowFunctionKey)!), [.command, .option])

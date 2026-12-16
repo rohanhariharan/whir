@@ -62,9 +62,6 @@ struct Theme {
     /// The edge on the panel that has the keyboard, once there is a choice.
     var focusRing: NSColor { cursor.withAlphaComponent(isDark ? 0.55 : 0.5) }
 
-    static let fontSize: CGFloat = 13
-    var font: NSFont { Fonts.mono(size: Self.fontSize) }
-
     private func pick(_ dark: UInt32, _ light: UInt32) -> NSColor {
         Palette.hex(isDark ? dark : light)
     }

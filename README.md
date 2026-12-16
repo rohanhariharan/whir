@@ -145,6 +145,13 @@ is readable only by you. Any program running as you can use it, so an agent that
 may run `whir` can type into your other panes and use pages you are signed in to
 in Whir's browser. Settings → Agents turns commands off.
 
+## Settings
+
+`⌘,` opens them. Appearance picks light, dark or whatever the Mac is using, and
+the terminal's font, size and line spacing. Box lines and prompt arrows are
+always drawn from the bundled Fira Code, so they join up in any font. Keyboard
+lists every shortcut. Agents installs the guide that `whir skill install` does.
+
 ## Browser
 
 | binding | action |

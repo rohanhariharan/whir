@@ -18,6 +18,7 @@ final class GlyphAtlas {
     private let descent: CGFloat
     private let regular: CTFont
     private let bold: CTFont
+    private let shapes: CTFont
     private let context: CGContext
     private let rowBytes: Int
 
@@ -46,6 +47,7 @@ final class GlyphAtlas {
         self.cellH = Int(ceil(cellH * scale))
         self.regular = font as CTFont
         self.bold = boldFont as CTFont
+        self.shapes = Fonts.mono(size: font.pointSize) as CTFont
         self.ascent = CTFontGetAscent(font as CTFont)
         self.descent = CTFontGetDescent(font as CTFont)
 
@@ -234,18 +236,22 @@ final class GlyphAtlas {
         let natural = ascent + descent
         let baseline = ((height - natural) / 2 + descent).rounded()
 
+        // Box lines and powerline arrows have to meet their neighbours, so they
+        // fill the cell exactly instead of sitting on the baseline. They come
+        // from our own font, whose shapes are known to fill its line.
+        if Self.tiles(scalar), let glyph = Self.glyph(for: String(scalar), in: shapes) {
+            let descent = CTFontGetDescent(shapes)
+            var glyphs = [glyph]
+            var advance = CGSize.zero
+            CTFontGetAdvancesForGlyphs(shapes, .horizontal, &glyphs, &advance, 1)
+            context.scaleBy(
+                x: advance.width > 0 ? width / advance.width : 1, y: height / (CTFontGetAscent(shapes) + descent)
+            )
+            CTFontDrawGlyphs(shapes, [glyph], [CGPoint(x: 0, y: descent)], 1, context)
+            return
+        }
+
         if let glyph = Self.glyph(for: String(scalar), in: font) {
-            if Self.tiles(scalar) {
-                // Box lines and powerline arrows have to meet their neighbours,
-                // so they fill the cell exactly instead of sitting on the
-                // baseline.
-                var glyphs = [glyph]
-                var advance = CGSize.zero
-                CTFontGetAdvancesForGlyphs(font, .horizontal, &glyphs, &advance, 1)
-                context.scaleBy(x: advance.width > 0 ? width / advance.width : 1, y: height / natural)
-                CTFontDrawGlyphs(font, [glyph], [CGPoint(x: 0, y: descent)], 1, context)
-                return
-            }
             context.translateBy(x: 0, y: baseline)
             if italic { context.concatenate(Self.slant) }
             CTFontDrawGlyphs(font, [glyph], [.zero], 1, context)

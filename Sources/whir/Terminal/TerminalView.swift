@@ -69,6 +69,7 @@ final class TerminalView: NSView, PaneContent {
     var hoveredLink: TerminalLink?
     var pointerShape = NSCursor.iBeam
 
+    private var textObserver: NSObjectProtocol?
     private let scrollThumb = CALayer()
     private var scrollThumbTimer: Timer?
     private var search: TerminalSearch?
@@ -135,6 +136,9 @@ final class TerminalView: NSView, PaneContent {
             }
         }
         invalidateMetrics()
+        textObserver = NotificationCenter.default.addObserver(
+            forName: Preferences.textChanged, object: nil, queue: nil
+        ) { [weak self] _ in self?.invalidateMetrics() }
     }
 
     required init?(coder: NSCoder) {
@@ -142,6 +146,7 @@ final class TerminalView: NSView, PaneContent {
     }
 
     deinit {
+        textObserver.map(NotificationCenter.default.removeObserver)
         programTimer?.invalidate()
         autoscroll?.invalidate()
         scrollThumbTimer?.invalidate()
@@ -155,13 +160,11 @@ final class TerminalView: NSView, PaneContent {
     var scale: CGFloat { window?.backingScaleFactor ?? 2 }
 
     private func invalidateMetrics() {
-        let font = Theme.current.font
+        let size = CGFloat(Preferences.textSize)
+        let font = Fonts.terminal(size: size)
         let ctFont = font as CTFont
         ascent = CTFontGetAscent(ctFont)
-        let descent = CTFontGetDescent(ctFont)
-        let leading = CTFontGetLeading(ctFont)
-        // A little more than the font asks for: dense output stays readable.
-        cellH = ceil((ascent + descent + leading) * 1.1)
+        cellH = Fonts.lineHeight(font)
 
         var glyph = CGGlyph()
         var character: UniChar = 0x4d
@@ -181,24 +184,25 @@ final class TerminalView: NSView, PaneContent {
         cellH = max(1, (cellH * backing).rounded()) / backing
 
         surface?.rebuildAtlas(
-            font: Fonts.mono(size: Theme.fontSize * scale),
-            boldFont: Fonts.mono(size: Theme.fontSize * scale, bold: true),
+            font: Fonts.terminal(size: size * scale),
+            boldFont: Fonts.terminal(size: size * scale, bold: true),
             cellW: cellW,
             cellH: cellH,
             scale: scale
         )
 
-        recomputeGrid()
+        // Programs are told the size of a cell too, not only how many there are.
+        recomputeGrid(cellChanged: true)
         requestRender()
     }
 
-    private func recomputeGrid() {
+    private func recomputeGrid(cellChanged: Bool = false) {
         guard Animator.running == 0 else { return }
         let usableW = bounds.width - padX * 2
         let usableH = bounds.height - padY * 2
         let newCols = max(2, Int(usableW / cellW))
         let newRows = max(1, Int(usableH / cellH))
-        guard newCols != cols || newRows != rows else { return }
+        guard cellChanged || newCols != cols || newRows != rows else { return }
 
         cols = newCols
         rows = newRows
