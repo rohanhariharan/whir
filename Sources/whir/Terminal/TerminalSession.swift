@@ -18,6 +18,17 @@ final class TerminalSession {
     /// process is already reaped by then. Not called after `terminate()`.
     var onExit: ((_ status: Int32, _ uptime: TimeInterval) -> Void)?
 
+    private static let language: String = {
+        let locale = Locale.current
+        let name = [locale.language.languageCode?.identifier, locale.region?.identifier].compactMap { $0 }.joined(separator: "_")
+        return FileManager.default.fileExists(atPath: "/usr/share/locale/\(name).UTF-8") ? "\(name).UTF-8" : "en_US.UTF-8"
+    }()
+
+    private static let loginShell: String = {
+        guard let shell = getpwuid(getuid())?.pointee.pw_shell, shell.pointee != 0 else { return "/bin/zsh" }
+        return String(cString: shell)
+    }()
+
     func start(cols: Int, rows: Int, directory: String? = nil, variables extra: [String: String] = [:]) {
         var window = winsize(
             ws_row: UInt16(max(1, rows)),
@@ -41,7 +52,13 @@ final class TerminalSession {
         environment["COLORTERM"] = "truecolor"
         environment["TERM_PROGRAM"] = "whir"
 
-        let path = environment["SHELL"] ?? "/bin/zsh"
+        // Opened from Finder, the app isn't told a language, and without one
+        // programs take anything past plain English letters for noise.
+        if ["LC_ALL", "LC_CTYPE", "LANG"].allSatisfy({ environment[$0]?.isEmpty ?? true }) {
+            environment["LANG"] = Self.language
+        }
+
+        let path = environment["SHELL"] ?? Self.loginShell
         let home = environment["HOME"] ?? NSHomeDirectory()
         environment["PWD"] = nil
         // Ours goes last on the path, so it never hides anything of yours.

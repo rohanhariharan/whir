@@ -1,13 +1,31 @@
-# whir
+# Whir
 
-A terminal multiplexer for agents. AppKit shell, **Metal** surface, tabs,
-panels, a control socket, a bundled Nerd Font, and libghostty for the terminal
-itself. No daemon yet.
+A Mac terminal your agents can drive. They open panes, run commands, use a
+browser, and tell you when they need you.
+
+Native AppKit, drawn with Metal, on libghostty. Download it from
+[ptype.app](https://ptype.app/#download), or build it.
+
+## Build
+
+You need macOS 14 or later, Xcode, and zig 0.17 (`brew install zig`).
 
 ```sh
-swift run            # build and launch
-swift build -c release
+Scripts/build-libghostty.sh   # once; takes a few minutes
+swift run                     # build and launch
+Scripts/build-app.sh          # .build/app/Whir.app, and a zip of it
+Scripts/test-control.py       # after swift build: drives a copy in the background
 ```
+
+`App/` holds the app's `Info.plist`, where the version number is, and what
+programs running in Whir may ask macOS for.
+
+The app is signed for the Mac that built it. A downloaded copy is blocked until
+its owner allows it in System Settings → Privacy & Security. To avoid that, set
+`WHIR_SIGN_IDENTITY` to a Developer ID Application identity and have Apple
+notarize the result.
+
+`swift run` and the app keep separate settings and browser sign-ins.
 
 ## Panels
 
@@ -226,3 +244,8 @@ number, and the tree is already the shape the daemon will ship over the wire.
 - programs reading or writing the clipboard (OSC 52)
 - kitty graphics, ligatures
 - `whird`: the daemon, so a session outlives the window
+
+## Licence
+
+MIT. Ghostty, Fira Code and the other parts Whir includes keep their own
+licences, in `App/Licenses`.

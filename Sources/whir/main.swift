@@ -18,8 +18,10 @@ let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
 Fonts.register()
 
-// The Dock icon, from the same art as the site: the pixel w on the field.
-if let url = Bundle.module.url(forResource: "whir", withExtension: "icns"),
+// The Dock icon, from the same art as the site: the pixel w on the field. A
+// packaged app has its own already, which people can change in Finder.
+if Bundle.main.bundleIdentifier == nil,
+   let url = Bundle.module.url(forResource: "whir", withExtension: "icns"),
    let icon = NSImage(contentsOf: url) {
     app.applicationIconImage = icon
 }

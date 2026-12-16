@@ -1,0 +1,52 @@
+#!/bin/zsh
+# Build Whir.app into .build/app, with a zip of it beside it to share.
+#
+#   Scripts/build-app.sh            for Apple silicon and Intel
+#   Scripts/build-app.sh --native   for this Mac only, which is quicker
+#
+# Without WHIR_SIGN_IDENTITY the app is signed for this Mac only: one that was
+# downloaded is stopped by macOS until its owner allows it. To share it freely,
+# sign with a "Developer ID Application" identity and have Apple notarize it.
+set -euo pipefail
+cd "${0:A:h}/.."
+
+flags=(-c release)
+arch=macos-universal
+case ${1:-} in
+  "") flags+=(--arch arm64 --arch x86_64) ;;
+  --native) arch=macos-$(uname -m) ;;
+  *) echo "usage: Scripts/build-app.sh [--native]" >&2; exit 2 ;;
+esac
+
+swift build $flags
+products=$(swift build $flags --show-bin-path)
+
+out=.build/app
+app=$out/Whir.app
+rm -rf $app
+mkdir -p $app/Contents/MacOS $app/Contents/Resources
+
+cp $products/whir $app/Contents/MacOS/whir
+# Debug notes name the folders it was built in.
+strip -S -x $app/Contents/MacOS/whir
+cp -R $products/whir_whir.bundle $app/Contents/Resources/
+cp Sources/whir/Resources/whir.icns $app/Contents/Resources/
+cp -R App/Licenses $app/Contents/Resources/Licenses
+cp LICENSE $app/Contents/Resources/Licenses/Whir.txt
+cp App/Info.plist $app/Contents/Info.plist
+# Counting commits gives each build a higher number than the last.
+plutil -replace CFBundleVersion -string "$(git rev-list --count HEAD)" $app/Contents/Info.plist
+version=$(plutil -extract CFBundleShortVersionString raw $app/Contents/Info.plist)
+
+identity=${WHIR_SIGN_IDENTITY:--}
+sign=(--force --options runtime --entitlements App/whir.entitlements --sign $identity)
+# Notarizing needs a time from Apple's server, which only a real identity gets.
+[[ $identity == - ]] || sign+=(--timestamp)
+codesign $sign $app
+codesign --verify --strict --deep $app
+
+zip=$out/whir-$version-$arch.zip
+rm -f $zip
+ditto -c -k --keepParent $app $zip
+echo "$PWD/$app"
+echo "$PWD/$zip"
