@@ -1,0 +1,172 @@
+import AppKit
+
+/// Where everything was, written down as it changes, so that shells which are
+/// still running go back where you left them. It is only a map: a shell that is
+/// running but not on it gets a place anyway, and one that isn't is left out.
+struct Layout: Codable, Equatable {
+    struct Pane: Codable, Equatable {
+        enum Kind: String, Codable { case terminal, browser, document, project }
+        var kind: Kind
+        /// Shells remember this, as `WHIR_PANE`.
+        var id: String
+        var shell: String?
+        var folder: String?
+        var address: String?
+        var base: String?
+        var editor: String?
+        var editing: String?
+    }
+
+    /// A pane, or a split and its two halves.
+    struct Node: Codable, Equatable {
+        var pane: Pane?
+        var stacked: Bool?
+        var ratio: Double?
+        var halves: [Node]?
+    }
+
+    struct Group: Codable, Equatable {
+        var root: Node
+        var focused: String?
+    }
+
+    struct Place: Codable, Equatable {
+        var name: String
+        var color: Int
+        var collapsed: Bool
+        var selected: Int
+        var sessions: [Group]
+    }
+
+    var workspaces: [Place]
+    var active: Int
+    var window: [Double]?
+
+    // MARK: - On disk
+
+    static func load() -> Layout? {
+        (try? Data(contentsOf: Keeping.layout)).flatMap { try? JSONDecoder().decode(Layout.self, from: $0) }
+    }
+
+    func save() {
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        // Addresses can hold secrets, so it is written where only you can read.
+        let path = Keeping.layout.path, fresh = path + ".new"
+        guard FileManager.default.createFile(atPath: fresh, contents: data, attributes: [.posixPermissions: 0o600]) else { return }
+        if rename(fresh, path) != 0 { unlink(fresh) }
+    }
+
+    static func forget() { unlink(Keeping.layout.path) }
+
+    // MARK: - Going back
+
+    /// This, without the shells that have ended, and with those it missed.
+    func keeping(_ running: [String]) -> Layout {
+        var missing = Set(running)
+        var ids = Set<String>()
+        func trim(_ node: Node) -> Node? {
+            if let pane = node.pane {
+                if pane.kind == .terminal {
+                    // Two panes can't share a shell.
+                    guard let shell = pane.shell, missing.remove(shell) != nil else { return nil }
+                }
+                guard ShortID.isOne(pane.id, "p"), ids.insert(pane.id).inserted else { return nil }
+                return node
+            }
+            let halves = (node.halves ?? []).compactMap(trim)
+            guard halves.count == 2 else { return halves.first }
+            var node = node
+            node.halves = halves
+            return node
+        }
+        var kept = self
+        kept.workspaces = workspaces.compactMap { place in
+            var place = place
+            let chosen = place.sessions[safe: place.selected]
+            let trimmed = place.sessions.compactMap { group in trim(group.root).map { (was: group, is: Group(root: $0, focused: group.focused)) } }
+            place.sessions = trimmed.map(\.is)
+            place.selected = trimmed.firstIndex { $0.was == chosen } ?? 0
+            return place.sessions.isEmpty ? nil : place
+        }
+        let here = workspaces[safe: active]?.name
+        kept.active = kept.workspaces.firstIndex { $0.name == here } ?? 0
+
+        let strays = running.filter(missing.contains)
+        if !strays.isEmpty {
+            if kept.workspaces.isEmpty {
+                kept.workspaces = [Place(name: "whir", color: 0, collapsed: false, selected: 0, sessions: [])]
+            }
+            // Their own names for themselves are lost, so they get new ones.
+            kept.workspaces[kept.active].sessions += strays.map { Group(root: Node(pane: Pane(kind: .terminal, id: "", shell: $0))) }
+        }
+        return kept
+    }
+}
+
+extension Layout.Node {
+    /// Read back from the views.
+    init?(_ view: NSView) {
+        if let panel = view as? PanelView {
+            var pane = Layout.Pane(kind: .terminal, id: panel.id)
+            if let terminal = panel.terminal {
+                // Nothing to go back to: it never started.
+                guard let shell = terminal.shell else { return nil }
+                pane.shell = shell
+                pane.folder = terminal.workingDirectory
+                pane.editor = terminal.editor?.program
+                pane.editing = terminal.editor?.file
+            } else if let browser = panel.browser {
+                pane.kind = .browser
+                pane.address = browser.web.url?.absoluteString
+                pane.folder = browser.workingDirectory
+            } else if let reader = panel.reader {
+                pane.kind = .document
+                pane.address = reader.file.path
+                pane.folder = reader.workingDirectory
+            } else if let project = panel.project {
+                pane.kind = .project
+                pane.folder = project.folder
+                pane.base = project.base
+            }
+            self.pane = pane
+            return
+        }
+        guard let split = view as? SplitNodeView else { return nil }
+        let halves = [Layout.Node(split.first), Layout.Node(split.second)].compactMap { $0 }
+        guard halves.count == 2 else {
+            guard let only = halves.first else { return nil }
+            self = only
+            return
+        }
+        stacked = split.axis == .vertical
+        ratio = Double((split.restingRatio * 1000).rounded() / 1000)
+        self.halves = halves
+    }
+
+    /// The views again.
+    func build() -> NSView {
+        if let halves, halves.count == 2 {
+            let first = halves[0].build(), second = halves[1].build()
+            let share = CGFloat(min(0.92, max(0.08, ratio ?? 0.5)))
+            let split = SplitNodeView(axis: stacked == true ? .vertical : .horizontal, ratio: share, first: first, second: second)
+            (first as? PanelView)?.split = split
+            (second as? PanelView)?.split = split
+            return split
+        }
+        let pane = pane!
+        let content: PaneContent
+        switch pane.kind {
+        case .terminal:
+            let terminal = TerminalView(directory: pane.folder, resuming: pane.shell)
+            if let editor = pane.editor, let file = pane.editing { terminal.editor = (editor, file) }
+            content = terminal
+        case .browser: content = BrowserView(url: pane.address.flatMap(URL.init), directory: pane.folder)
+        case .document: content = ReaderView(file: URL(fileURLWithPath: pane.address ?? "/"), directory: pane.folder)
+        case .project: content = ProjectView(folder: pane.folder ?? NSHomeDirectory(), base: pane.base)
+        }
+        return PanelView(content, id: pane.id.isEmpty ? nil : pane.id)
+    }
+
+    /// Every pane's name, so new ones are never given the same.
+    var names: [String] { pane.map { [$0.id] } ?? (halves ?? []).flatMap(\.names) }
+}

@@ -27,6 +27,24 @@ final class Session: NSView {
         adopt(first)
     }
 
+    /// One that was here before.
+    init(frame: NSRect, _ group: Layout.Group) {
+        root = group.root.build()
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = Theme.current.chrome.cgColor
+        addSubview(root)
+        let panels = allPanels()
+        focused = panels.first { $0.id == group.focused } ?? panels.first
+        panels.forEach(adopt)
+        refreshFocus()
+    }
+
+    /// Where everything is, to come back to. Nil if there is nothing to keep.
+    var arrangement: Layout.Group? {
+        Layout.Node(root).map { Layout.Group(root: $0, focused: focused?.id) }
+    }
+
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override var isFlipped: Bool { true }

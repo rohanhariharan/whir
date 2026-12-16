@@ -1,7 +1,7 @@
 import Foundation
 
 /// What an agent wants you to know at a glance, most urgent last.
-enum AgentState: Int, Comparable {
+enum AgentState: Int, Comparable, Codable {
     case idle, done, working, error, blocked
 
     static func < (a: AgentState, b: AgentState) -> Bool { a.rawValue < b.rawValue }
@@ -10,7 +10,7 @@ enum AgentState: Int, Comparable {
     var waitsToBeSeen: Bool { self == .done || self == .error }
 }
 
-struct AgentActivity: Equatable {
+struct AgentActivity: Equatable, Codable {
     var state: AgentState
     /// One line from the program: what it is asking, doing or has done. This is
     /// untrusted text, already cleaned for display.
@@ -28,8 +28,8 @@ struct AgentReport {
 
 /// The status records of one terminal, kept the way the protocol asks:
 /// https://www.superlogical.com/rex/docs/build/program-status
-struct AgentRecords {
-    private struct Record {
+struct AgentRecords: Codable {
+    private struct Record: Codable {
         var activity: AgentActivity
         var order: Int
     }

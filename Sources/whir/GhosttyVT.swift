@@ -38,9 +38,14 @@ final class GhosttyVT {
     /// Dev diagnostics from the last `fill`.
     private(set) var debugStats = ""
 
-    init?(cols: Int, rows: Int) {
-        guard ghostty_terminal_new(nil, &terminal, UInt16(cols), UInt16(rows)) == GHOSTTY_SUCCESS
-        else { return nil }
+    /// With `saved`, a terminal somebody else wrote down.
+    init?(cols: Int, rows: Int, saved: ArraySlice<UInt8>? = nil) {
+        if let saved {
+            terminal = Self.restore(saved)
+        } else if ghostty_terminal_new(nil, &terminal, UInt16(cols), UInt16(rows)) != GHOSTTY_SUCCESS {
+            terminal = nil
+        }
+        guard terminal != nil else { return nil }
 
         guard
             ghostty_render_state_new(nil, &state) == GHOSTTY_SUCCESS,

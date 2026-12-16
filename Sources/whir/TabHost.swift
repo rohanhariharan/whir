@@ -42,7 +42,8 @@ final class TabHost: NSView {
         return workspace.sessions[workspace.selected]
     }
 
-    override init(frame: NSRect) {
+    /// With `before`, as it was left, around shells that are still running.
+    init(frame: NSRect, before: Layout? = nil) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = Theme.current.chrome.cgColor
@@ -93,9 +94,10 @@ final class TabHost: NSView {
             terminal.session.write(command + "\r")
         }
 
-        let workspace = Workspace(name: "whir")
-        workspaces = [workspace]
-        addSession()
+        if let before { goBack(to: before) } else {
+            workspaces = [Workspace(name: "whir")]
+            addSession()
+        }
 
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.refresh()
@@ -172,6 +174,19 @@ final class TabHost: NSView {
     @discardableResult
     private func addSession(_ first: PanelView, to workspace: Int, show: Bool) -> Session {
         let session = Session(frame: content.bounds, panel: first)
+        adopt(session)
+        workspaces[workspace].sessions.append(session)
+        if show {
+            select(workspace: workspace, session: workspaces[workspace].sessions.count - 1)
+        } else {
+            // Nothing draws a hidden view, but its shell still needs a size.
+            session.layoutSubtreeIfNeeded()
+            refresh()
+        }
+        return session
+    }
+
+    private func adopt(_ session: Session) {
         session.onDetach = { [weak self, weak session] in
             if let session { self?.detach($0, from: session) }
         }
@@ -184,16 +199,67 @@ final class TabHost: NSView {
             self.activityChanged(in: session, terminal: terminal, old: old, new: new)
         }
         content.addSubview(session)
+    }
 
-        workspaces[workspace].sessions.append(session)
-        if show {
-            select(workspace: workspace, session: workspaces[workspace].sessions.count - 1)
-        } else {
-            // Nothing draws a hidden view, but its shell still needs a size.
-            session.layoutSubtreeIfNeeded()
-            refresh()
+    // MARK: - Coming back
+
+    private func goBack(to before: Layout) {
+        // Every old name is taken before anything new can be given one.
+        for group in before.workspaces.flatMap(\.sessions) { group.root.names.forEach { ShortID.take($0, "p") } }
+        // Shells want their size once, and they want the right one.
+        layoutSubtreeIfNeeded()
+        workspaces = before.workspaces.map { place in
+            let workspace = Workspace(name: place.name, colorIndex: place.color)
+            workspace.collapsed = place.collapsed
+            workspace.selected = place.selected
+            workspace.sessions = place.sessions.map { Session(frame: content.bounds, $0) }
+            return workspace
         }
-        return session
+        activeWorkspace = before.active
+        for session in workspaces.flatMap(\.sessions) {
+            adopt(session)
+            session.layoutSubtreeIfNeeded()
+        }
+        show()
+    }
+
+    private var saved: Layout?
+
+    /// Write down where everything is, if that has changed.
+    func saveLayout() {
+        guard Keeping.isOn, let window else { return }
+        let frame = window.frame
+        let now = Layout(
+            workspaces: workspaces.map { workspace in
+                let groups = workspace.sessions.map(\.arrangement)
+                return Layout.Place(
+                    name: workspace.name, color: workspace.colorIndex, collapsed: workspace.collapsed,
+                    selected: groups.prefix(workspace.selected).compactMap { $0 }.count, sessions: groups.compactMap { $0 }
+                )
+            },
+            active: activeWorkspace, window: [frame.minX, frame.minY, frame.width, frame.height].map(Double.init)
+        )
+        guard now != saved else { return }
+        saved = now
+        now.save()
+    }
+
+    var terminals: [TerminalView] { workspaces.flatMap(\.sessions).flatMap { $0.allPanels() }.compactMap(\.terminal) }
+
+    /// Programs somebody might miss, each once, in the order they are seen.
+    var runningPrograms: [String] {
+        var names: [String] = []
+        for terminal in terminals {
+            // Only what has been there a moment: a prompt runs programs too.
+            let front = terminal.editor?.program ?? terminal.session.foregroundProgram().flatMap { $0 == terminal.program ? $0 : nil }
+            for name in [front].compactMap({ $0 }) + terminal.session.backgroundPrograms() where !names.contains(name) { names.append(name) }
+        }
+        return names
+    }
+
+    func endEverything() {
+        refreshTimer?.invalidate()
+        for session in workspaces.flatMap(\.sessions) { session.tearDown() }
     }
 
     /// Give a panel a session of its own, and go there.
@@ -433,6 +499,7 @@ final class TabHost: NSView {
         railToggle.highlighted = !sidebarVisible && waiting
 
         for panel in current?.allPanels() ?? [] { panel.refreshHeading() }
+        saveLayout()
     }
 
     var dumpFrames: String {

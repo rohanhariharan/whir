@@ -1,0 +1,42 @@
+import Darwin
+
+/// What the system knows about a shell, without asking the shell.
+enum Processes {
+    static func name(of pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 256)
+        guard pid > 0, proc_name(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        let name = String(cString: buffer)
+        return name.isEmpty ? nil : name
+    }
+
+    /// The program in front in a shell's terminal. Nil when that is the shell.
+    static func foreground(of shell: pid_t) -> String? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard shell > 0, proc_pidinfo(shell, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        let group = pid_t(bitPattern: info.e_tpgid)
+        return group > 0 && group != shell ? name(of: group) : nil
+    }
+
+    static func folder(of pid: pid_t) -> String? {
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+        let path = withUnsafePointer(to: &info.pvi_cdir.vip_path) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+        }
+        return path.isEmpty ? nil : path
+    }
+
+    /// Programs a shell was told to run behind it, such as a server with `&`.
+    /// Prompts keep helpers of their own there, which nobody would miss.
+    static func background(of shell: pid_t) -> [String] {
+        guard shell > 0 else { return [] }
+        var pids = [pid_t](repeating: 0, count: 256)
+        let count = proc_listchildpids(shell, &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        let helpers = ["zsh", "bash", "sh", "fish", "gitstatusd"]
+        return pids.prefix(max(0, Int(count))).compactMap(name).filter { name in
+            !helpers.contains { name == $0 || name.hasPrefix($0 + "-") }
+        }
+    }
+}

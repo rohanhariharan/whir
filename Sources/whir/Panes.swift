@@ -5,7 +5,7 @@ import AppKit
 final class PanelView: NSView {
     let content: PaneContent
     /// What commands call this panel.
-    let id = ShortID.next("p")
+    let id: String
     var terminal: TerminalView? { content as? TerminalView }
     var browser: BrowserView? { content as? BrowserView }
     var reader: ReaderView? { content as? ReaderView }
@@ -22,8 +22,9 @@ final class PanelView: NSView {
         didSet { updateEdge() }
     }
 
-    init(_ content: PaneContent) {
+    init(_ content: PaneContent, id: String? = nil) {
         self.content = content
+        self.id = id ?? ShortID.next("p")
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 10
@@ -31,7 +32,7 @@ final class PanelView: NSView {
         layer?.backgroundColor = Theme.current.pane.cgColor
         layer?.borderWidth = 0
 
-        terminal?.paneID = id
+        terminal?.paneID = self.id
         content.translatesAutoresizingMaskIntoConstraints = false
         header.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)

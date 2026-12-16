@@ -33,4 +33,14 @@ enum ShortID {
         counters[kind, default: 0] += 1
         return "\(kind)\(counters[kind]!)"
     }
+
+    static func isOne(_ name: String, _ kind: String) -> Bool {
+        name.hasPrefix(kind) && name.dropFirst(kind.count).wholeMatch(of: #/[1-9][0-9]{0,8}/#) != nil
+    }
+
+    /// A name from before that something still goes by.
+    static func take(_ name: String, _ kind: String) {
+        guard isOne(name, kind), let number = Int(name.dropFirst(kind.count)) else { return }
+        counters[kind] = max(counters[kind, default: 0], number)
+    }
 }

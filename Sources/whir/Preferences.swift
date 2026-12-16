@@ -32,6 +32,18 @@ enum Preferences {
         set { defaults.set(newValue.rawValue, forKey: openerKey) }
     }
 
+    /// What becomes of terminals when Whir quits.
+    enum Quitting: String, CaseIterable {
+        case ask, keep, stop
+    }
+
+    private static let quittingKey = "whir.quitting"
+
+    static var quitting: Quitting {
+        get { defaults.string(forKey: quittingKey).flatMap(Quitting.init) ?? .ask }
+        set { defaults.set(newValue.rawValue, forKey: quittingKey) }
+    }
+
     // MARK: - Appearance
 
     enum Appearance: String, CaseIterable {

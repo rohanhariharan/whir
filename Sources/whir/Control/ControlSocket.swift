@@ -29,8 +29,10 @@ enum Control {
         let path = environment[paneVariable] == nil ? environment[socketVariable] ?? defaultPath : defaultPath
         guard let other = connect(to: path) else { return path }
         close(other)
-        return directory.appendingPathComponent("control-\(getpid()).sock").path
+        return fallbackPath
     }()
+
+    static var fallbackPath: String { directory.appendingPathComponent("control-\(getpid()).sock").path }
 
     static func address(for path: String) -> (sockaddr_un, socklen_t)? {
         var addr = sockaddr_un()
@@ -44,6 +46,10 @@ enum Control {
     static func connect(to path: String) -> Int32? {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0, case (var addr, let length)? = address(for: path) else { return nil }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        // The other side may go at any moment, and that must not end us too.
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         let result = withUnsafePointer(to: &addr) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, length) }
         }

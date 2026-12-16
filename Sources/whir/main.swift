@@ -3,6 +3,7 @@ import AppKit
 // With a command this is the client: `whir split right`, `whir read p2`. With
 // none, or with the switches macOS passes when it launches an app, it is the app.
 let words = Array(CommandLine.arguments.dropFirst())
+if words.count == 2, words[0] == Keeping.argument { Keeper.run(path: words[1]) }
 if let first = words.first, !first.hasPrefix("-NS"), !first.hasPrefix("-Apple"), !first.hasPrefix("-psn") {
     exit(Client.run(words))
 }

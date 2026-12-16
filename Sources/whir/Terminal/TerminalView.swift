@@ -92,13 +92,16 @@ final class TerminalView: NSView, PaneContent {
 
     /// Where the shell starts. Nil is the home folder.
     private let directory: String?
+    /// A shell that is still running from before, to go back to.
+    private let resumes: String?
     /// Show a page in a panel beside this one.
     var onOpenPage: ((URL) -> Void)?
     /// This terminal took the keyboard.
     var onFocus: (() -> Void)?
 
-    init(directory: String?) {
+    init(directory: String?, resuming shell: String? = nil) {
         self.directory = directory
+        resumes = shell
         super.init(frame: .zero)
         wantsLayer = true
         registerForDraggedTypes([.fileURL, .string])
@@ -120,19 +123,33 @@ final class TerminalView: NSView, PaneContent {
         scrollThumb.opacity = 0
         layer?.addSublayer(scrollThumb)
 
-        ghostty = GhosttyVT(cols: 80, rows: 24)
-        ghostty?.setColors(Theme.current)
-        ghostty?.onWritePty = { [weak self] bytes in
-            // Device status reports, mode queries, XTVERSION: the answers that
-            // make a terminal look like a terminal to a program.
-            self?.session.write(Array(bytes))
+        use(GhosttyVT(cols: 80, rows: 24))
+
+        session.onState = { [weak self] state in
+            guard let self, !state.isFresh else { return }
+            self.records = state.records
+            self.exitCode = state.exitCode
+            self.given = state.title.map { ($0, Date()) }
+            self.isReady = true
+            let waiting = self.pending
+            self.pending = []
+            waiting.forEach { $0() }
         }
-
-        ghostty?.onAgentReport = { [weak self] report in self?.updateRecords { $0.apply(report) } }
-        ghostty?.onPrompt = { [weak self] in self?.updateRecords { $0.programEnded() } }
-        ghostty?.onTitle = { [weak self] title in self?.given = (title, Date()) }
-        ghostty?.onCommandEnd = { [weak self] code in self?.exitCode = code }
-
+        session.onScreen = { [weak self] saved in
+            guard let self, let back = GhosttyVT(cols: self.cols, rows: self.rows, saved: saved) else { return false }
+            self.use(back)
+            return true
+        }
+        session.onPlainScreen = { [weak self] text in
+            guard let self, let back = GhosttyVT(cols: self.cols, rows: self.rows) else { return }
+            back.write(text)
+            self.use(back)
+        }
+        session.onLost = { [weak self] hadStarted in
+            let reason = hadStarted ? "This terminal stopped unexpectedly." : "The shell could not start."
+            self?.ghostty?.write(ArraySlice("\r\n\(reason)\r\n".utf8))
+            self?.requestRender()
+        }
         session.onOutput = { [weak self] chunk in
             guard let self else { return }
             self.lastOutput = Date()
@@ -154,6 +171,25 @@ final class TerminalView: NSView, PaneContent {
         textObserver = NotificationCenter.default.addObserver(
             forName: Preferences.textChanged, object: nil, queue: nil
         ) { [weak self] _ in self?.invalidateMetrics() }
+    }
+
+    /// Draw this terminal from now on.
+    private func use(_ terminal: GhosttyVT?) {
+        search = nil
+        ghostty = terminal
+        ghostty?.resize(cols: cols, rows: rows, cellWidth: UInt32(cellW * scale), cellHeight: UInt32(cellH * scale))
+        ghostty?.setColors(Theme.current)
+        ghostty?.onWritePty = { [weak self] bytes in
+            // Device status reports, mode queries, XTVERSION: the answers that
+            // make a terminal look like a terminal to a program.
+            self?.session.write(Array(bytes))
+        }
+
+        ghostty?.onAgentReport = { [weak self] report in self?.updateRecords { $0.apply(report) } }
+        ghostty?.onPrompt = { [weak self] in self?.updateRecords { $0.programEnded() } }
+        ghostty?.onTitle = { [weak self] title in self?.given = (title, Date()) }
+        ghostty?.onCommandEnd = { [weak self] code in self?.exitCode = code }
+        requestRender()
     }
 
     required init?(coder: NSCoder) {
@@ -226,7 +262,7 @@ final class TerminalView: NSView, PaneContent {
             cellWidth: UInt32(cellW * scale),
             cellHeight: UInt32(cellH * scale)
         )
-        session.resize(cols: cols, rows: rows)
+        session.resize(gridSize)
         requestRender()
     }
 
@@ -251,6 +287,13 @@ final class TerminalView: NSView, PaneContent {
         requestRender()
     }
 
+    private var gridSize: Resize {
+        Resize(cols: cols, rows: rows, cellWidth: Int(cellW * scale), cellHeight: Int(cellH * scale))
+    }
+
+    /// What finds this shell again later.
+    var shell: String? { session.name ?? resumes }
+
     private func startIfNeeded() {
         if !started, Animator.running > 0 {
             // It may be another session that moves, which won't say when it ends.
@@ -262,8 +305,12 @@ final class TerminalView: NSView, PaneContent {
         guard !started, bounds.width > 40, bounds.height > 40 else { return }
         started = true
         recomputeGrid()
-        session.start(cols: cols, rows: rows, directory: directory, variables: controlVariables)
-        waitForPrompt()
+        if let resumes {
+            session.resume(resumes, gridSize)
+        } else {
+            session.start(gridSize, directory: directory, variables: controlVariables)
+            waitForPrompt()
+        }
         startProgramTimer()
 
         if let command = ProcessInfo.processInfo.environment["WHIR_RUN"] {
@@ -301,6 +348,7 @@ final class TerminalView: NSView, PaneContent {
     /// Someone has looked, so "finished" and "failed" have done their job.
     func markSeen() {
         updateRecords { $0.markSeen() }
+        session.markSeen()
     }
 
     // MARK: - Rendering
@@ -431,7 +479,12 @@ final class TerminalView: NSView, PaneContent {
         let name = (folder as NSString).lastPathComponent
         return editor?.file ?? program ?? (name.isEmpty ? session.shellName : name)
     }
-    func shutDown() { session.terminate() }
+    func shutDown() {
+        // One that was never shown still has a shell to end.
+        if !started, let resumes { session.resume(resumes, gridSize) }
+        started = true
+        session.terminate()
+    }
     func settle() { needsLayout = true }
 
     func endSearch() {

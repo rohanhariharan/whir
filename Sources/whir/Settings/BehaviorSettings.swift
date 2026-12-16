@@ -2,6 +2,7 @@ import SwiftUI
 
 struct BehaviorSettings: View {
     @ObservedObject private var updates = Updates.shared
+    @State private var quitting = Preferences.quitting
     @State private var opener = Preferences.fileOpener
 
     private var status: String {
@@ -27,6 +28,17 @@ struct BehaviorSettings: View {
                     )
                 }
                 .onChange(of: opener) { _, value in Preferences.fileOpener = value }
+                Picker(selection: $quitting) {
+                    Text("Ask if something is running").tag(Preferences.Quitting.ask)
+                    Text("Keep terminals running").tag(Preferences.Quitting.keep)
+                    Text("Stop everything").tag(Preferences.Quitting.stop)
+                } label: {
+                    SettingLabel(
+                        title: "When you quit",
+                        detail: "Terminals you keep carry on without a window, and are here when you open Whir again. Restarting your Mac stops them."
+                    )
+                }
+                .onChange(of: quitting) { _, value in Preferences.quitting = value }
             }
             if let version = updates.version {
                 Section("Updates") {

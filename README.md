@@ -249,6 +249,22 @@ real. Clicks refuse what a person couldn't reach: hidden, disabled or covered.
 A page's questions are answered no unless the command says `--accept`. Agents
 can't choose files to upload or save downloads.
 
+## Quitting
+
+If something is running when you quit, Whir asks whether to keep it. Kept
+terminals carry on without a window, and are back in their places, with
+everything they said meanwhile, when you open Whir again. The same goes for a
+crash, without the question. Settings → Behavior can answer it for good.
+
+With nothing running, or if you choose to stop, everything ends. So does
+restarting your Mac.
+
+Each shell belongs to a small process of its own, a keeper, which is the same
+program started as `whir __keep`. It holds the shell and a libghostty-vt copy of
+the screen, answers a program's questions while no window is there to, and ends
+when its shell does. There is no server to start, and one that fails takes only
+its own terminal with it. Only you can connect to them.
+
 ## Dev hooks
 
 | variable | effect |
@@ -257,12 +273,14 @@ can't choose files to upload or save downloads.
 | `WHIR_RUN="ls -la"` | type a command into the shell 0.7s after launch |
 | `WHIR_SHOT=/tmp/x.png` | screenshot the window after 2s and quit |
 | `WHIR_BACKGROUND=1` | start behind other windows, for tests |
-| `WHIR_SOCKET=/tmp/x.sock` | listen and speak somewhere else |
+| `WHIR_KEEP=1` | with that, let terminals outlive the copy |
+| `WHIR_SOCKET=/tmp/x.sock` | listen, speak and keep terminals somewhere else |
 
 `whir shot x.png` captures the window, and `whir screenshot p1 x.png` one pane.
 
 `Scripts/test-control.py` starts a copy in the background and drives it through
-the commands above, terminals and browser both.
+the commands above, terminals and browser both. `Scripts/test-keeping.py` quits
+and kills one over and over, to see that terminals come back as they were.
 
 ## Rendering
 
@@ -319,17 +337,18 @@ AppDelegate            window, menu
           TerminalView     keyboard, pointer, links, clipboard
             GhosttyVT        libghostty-vt
             MetalSurface     draws the grid
-            TerminalSession  forkpty, read and write, winsize
+            TerminalSession  the window's end of a socket
+                 Keeper        another process: the pty, the shell, its screen
 ```
 
 Ratios, not frames: resizing a window is a re-layout, dragging a gutter is one
-number, and the tree is already the shape the daemon will ship over the wire.
+number, and `Layout` is the same tree, written down to come back to.
 
 ## Not yet
 
 - programs reading or writing the clipboard (OSC 52)
 - kitty graphics, ligatures
-- `whird`: the daemon, so a session outlives the window
+- terminals that come back after restarting the Mac, or run on another one
 
 ## Licence
 

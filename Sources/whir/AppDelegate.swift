@@ -11,7 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildMenu()
 
         let theme = Theme.current
-        let frame = NSRect(x: 0, y: 0, width: 1240, height: 780)
+        var frame = NSRect(x: 0, y: 0, width: 1240, height: 780)
+        let running = Keeping.isOn ? Keeping.running() : []
+        let before = running.isEmpty ? nil : (Layout.load() ?? Layout(workspaces: [], active: 0)).keeping(running)
 
         window = MainWindow(
             contentRect: frame,
@@ -31,7 +33,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.isMovableByWindowBackground = true
         window.minSize = NSSize(width: 640, height: 400)
 
-        tabs = TabHost(frame: frame)
+        window.center()
+        // Back where it was, so every terminal has the size it had.
+        if let was = before?.window, was.count == 4, was.allSatisfy(\.isFinite) {
+            let was = NSRect(x: was[0], y: was[1], width: was[2], height: was[3])
+            if NSScreen.screens.contains(where: { $0.visibleFrame.intersection(was).width > 100 && $0.visibleFrame.intersection(was).height > 100 }) {
+                window.setFrame(was, display: false)
+                frame = window.contentLayoutRect.isEmpty ? frame : NSRect(origin: .zero, size: window.contentRect(forFrameRect: window.frame).size)
+            }
+        }
+        window.delegate = self
+
+        tabs = TabHost(frame: frame, before: before)
         tabs.translatesAutoresizingMaskIntoConstraints = false
 
         let content = NSView(frame: frame)
@@ -47,7 +60,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
 
         window.contentView = content
-        window.center()
         if ProcessInfo.processInfo.environment["WHIR_BACKGROUND"] == nil {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -76,6 +88,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         control.stop()
+        TerminalSession.waitForEndings()
+    }
+
+    // MARK: - Quitting
+
+    /// Set once it is settled whether terminals stay, so nobody is asked twice.
+    private var keepsTerminals: Bool?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let keep = keepsTerminals ?? whetherToKeep() else { return .terminateCancel }
+        keepsTerminals = keep
+        if keep, !tabs.terminals.isEmpty {
+            tabs.saveLayout()
+        } else {
+            tabs.endEverything()
+            if Keeping.isOn { Layout.forget() }
+        }
+        return .terminateNow
+    }
+
+    /// Nil to stay open after all.
+    private func whetherToKeep() -> Bool? {
+        guard Keeping.isOn, !tabs.terminals.isEmpty else { return false }
+        // The Mac is shutting down or logging out, which ends them anyway. If it
+        // is called off they are still here.
+        let reason = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))
+        if let reason = reason?.typeCodeValue ?? reason?.enumCodeValue, reason != 0 { return true }
+        switch Preferences.quitting {
+        case .keep: return true
+        case .stop: return false
+        case .ask: break
+        }
+        let programs = tabs.runningPrograms
+        guard !programs.isEmpty else { return false }
+
+        let alert = NSAlert()
+        alert.messageText = "Keep your terminals running?"
+        let shown = programs.count > 4 ? programs.prefix(3) + ["\(programs.count - 3) more"] : programs[...]
+        alert.informativeText = "\(ListFormatter.localizedString(byJoining: Array(shown))) \(programs.count == 1 ? "is" : "are") still running. "
+            + "Keep them, and they carry on without Whir and are here when you open it again."
+        alert.addButton(withTitle: "Keep Running")
+        alert.addButton(withTitle: "Stop and Quit")
+        alert.addButton(withTitle: "Cancel")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Always do this"
+        let answer = alert.runModal()
+        guard answer != .alertThirdButtonReturn else { return nil }
+        let keep = answer == .alertFirstButtonReturn
+        if alert.suppressionButton?.state == .on { Preferences.quitting = keep ? .keep : .stop }
+        return keep
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -109,6 +171,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             else { throw CommandError("which project, and which tab") }
             project.choose(tab)
             return ""
+        case "quit" where ProcessInfo.processInfo.environment["WHIR_BACKGROUND"] != nil:
+            keepsTerminals = words.last == "keep"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { NSApp.terminate(nil) }
+            return tabs.runningPrograms.joined(separator: " ")
         case "updates":
             let updates = Updates.shared
             switch words.dropFirst().first {
@@ -338,6 +404,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.keyEquivalentModifierMask = modifiers
         item.target = self
         menu.addItem(item)
+    }
+}
+
+extension AppDelegate: NSWindowDelegate {
+    /// Closing the window quits, so it asks the same question first.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        NSApp.terminate(sender)
+        return false
     }
 }
 
