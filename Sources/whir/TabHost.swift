@@ -3,6 +3,8 @@ import AppKit
 /// A workspace is a named group of sessions. The rail shows them as sections;
 /// the window shows one session at a time.
 final class Workspace {
+    /// What commands call this workspace.
+    let id = ShortID.next("w")
     var name: String
     var colorIndex: Int
     var collapsed: Bool
@@ -57,8 +59,8 @@ final class TabHost: NSView {
     private let content = NSView()
     private let sidebar = SidebarView()
     private let paneHeader = PaneHeaderView()
-    private var workspaces: [Workspace] = []
-    private var activeWorkspace = 0
+    private(set) var workspaces: [Workspace] = []
+    private(set) var activeWorkspace = 0
     private var sidebarVisible = true
     /// 1 with the rail open, 0 with it closed, and in between on the way.
     private var railProgress: CGFloat = 1
@@ -191,8 +193,15 @@ final class TabHost: NSView {
     @discardableResult
     func addSession() -> Session? {
         guard workspaces.indices.contains(activeWorkspace) else { return nil }
-        let directory = current?.focused?.terminal.session.workingDirectory()
-        let session = Session(frame: content.bounds, directory: directory)
+        return addSession(
+            TerminalView(directory: current?.focused?.content.workingDirectory), to: activeWorkspace, show: true
+        )
+    }
+
+    /// Without `show` it opens in the background and you keep your place.
+    @discardableResult
+    func addSession(_ first: PaneContent, to workspace: Int, show: Bool) -> Session {
+        let session = Session(frame: content.bounds, content: first)
         session.isHidden = true
         session.onEmpty = { [weak self, weak session] in
             if let session { self?.close(session: session) }
@@ -203,17 +212,64 @@ final class TabHost: NSView {
         }
         content.addSubview(session)
 
-        let index = workspaces[activeWorkspace].sessions.count
-        workspaces[activeWorkspace].sessions.append(session)
-        select(workspace: activeWorkspace, session: index)
+        workspaces[workspace].sessions.append(session)
+        if show {
+            select(workspace: workspace, session: workspaces[workspace].sessions.count - 1)
+        } else {
+            // Nothing draws a hidden view, but its shell still needs a size.
+            session.layoutSubtreeIfNeeded()
+            refresh()
+        }
         return session
     }
 
     func addWorkspace() {
-        let workspace = Workspace(name: "Workspace \(workspaces.count + 1)")
-        workspaces.append(workspace)
-        activeWorkspace = workspaces.count - 1
-        addSession()
+        let workspace = appendWorkspace(named: nil)
+        addSession(TerminalView(directory: nil), to: workspace, show: true)
+    }
+
+    /// An empty workspace, for a session to go straight into.
+    func appendWorkspace(named name: String?) -> Int {
+        workspaces.append(Workspace(name: name ?? "Workspace \(workspaces.count + 1)"))
+        return workspaces.count - 1
+    }
+
+    // MARK: - Finding things by name
+
+    func place(of session: Session) -> (workspace: Int, session: Int)? {
+        for (w, workspace) in workspaces.enumerated() {
+            if let s = workspace.sessions.firstIndex(where: { $0 === session }) { return (w, s) }
+        }
+        return nil
+    }
+
+    func find(pane id: String) -> (session: Session, panel: PanelView)? {
+        for session in workspaces.flatMap(\.sessions) {
+            if let panel = session.allPanels().first(where: { $0.id == id }) { return (session, panel) }
+        }
+        return nil
+    }
+
+    /// Bring a panel on screen and give it the keyboard.
+    func reveal(_ panel: PanelView, in session: Session) {
+        guard let place = place(of: session) else { return }
+        session.focus(panel)
+        select(workspace: place.workspace, session: place.session)
+    }
+
+    /// Go to the agent that most needs an answer: the next one after here that
+    /// is waiting, going around.
+    @discardableResult
+    func revealWaiting() -> PanelView? {
+        let all = workspaces.flatMap(\.sessions).flatMap { session in session.allPanels().map { (session, $0) } }
+        let here = all.firstIndex { $0.1 === current?.focused } ?? 0
+        for step in 1...max(1, all.count) {
+            let (session, panel) = all[(here + step) % all.count]
+            guard panel.terminal?.activity?.state == .blocked else { continue }
+            reveal(panel, in: session)
+            return panel
+        }
+        return nil
     }
 
     func select(workspace: Int, session: Int) {
@@ -302,7 +358,7 @@ final class TabHost: NSView {
 
     /// Close one session by identity: a shell can exit in a session that is not
     /// the one on screen.
-    private func close(session: Session) {
+    func close(session: Session) {
         guard
             let workspaceIndex = workspaces.firstIndex(where: { $0.sessions.contains { $0 === session } }),
             let index = workspaces[workspaceIndex].sessions.firstIndex(where: { $0 === session })
@@ -399,14 +455,12 @@ final class TabHost: NSView {
     private static func label(
         for session: Session
     ) -> (title: String, folder: String, path: String, program: String?) {
-        guard let terminal = (session.focused ?? session.allPanels().first)?.terminal else {
-            return ("", "", "", nil)
-        }
+        let panel = session.focused ?? session.allPanels().first
+        if let browser = panel?.browser { return (browser.title, "", browser.address, "browser") }
+        guard let terminal = panel?.terminal else { return ("", "", "", nil) }
         let path = terminal.session.workingDirectory()
             .map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
-        let folder = (path as NSString).lastPathComponent
-        let idle = folder.isEmpty ? terminal.session.shellName : folder
-        return (terminal.program ?? idle, folder, path, terminal.program)
+        return (terminal.title, (path as NSString).lastPathComponent, path, terminal.program)
     }
 
     var dumpFrames: String {

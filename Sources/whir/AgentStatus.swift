@@ -37,6 +37,9 @@ struct AgentRecords {
     private static let limit = 256
     private var records: [String: Record] = [:]
     private var counter = 0
+    /// The program running now speaks the protocol, so silence means it has
+    /// nothing going on rather than that we can't tell.
+    private(set) var isReporting = false
 
     /// The one thing to show for this terminal: its most urgent record, and the
     /// most recent of those if several tie.
@@ -48,6 +51,7 @@ struct AgentRecords {
     }
 
     mutating func apply(_ report: AgentReport) {
+        isReporting = true
         guard let state = report.state else {
             if report.id.isEmpty { records.removeAll() }
             records = records.filter { $0.key != report.id && !$0.key.hasPrefix(report.id + "/") }
@@ -80,6 +84,7 @@ struct AgentRecords {
     /// If the program spoke for itself, its own record is the result: a subtask
     /// that finished an hour ago is not news because the program has now quit.
     mutating func programEnded() {
+        isReporting = false
         let hasRoot = records[""] != nil
         records = records.filter {
             $0.value.activity.state.waitsToBeSeen && (!hasRoot || $0.key.isEmpty)

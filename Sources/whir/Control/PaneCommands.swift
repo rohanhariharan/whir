@@ -1,0 +1,335 @@
+import AppKit
+
+extension CommandRunner {
+    /// Nil for a command that isn't one of these.
+    func pane(_ name: String, _ arguments: inout Arguments, _ call: Call) async throws -> Reply? {
+        switch name {
+        case "list": return try list(&arguments, call)
+        case "split", "panel": return try split(&arguments, call)
+        case "new": return try new(&arguments, call)
+        case "tab", "workspace", "sidebar", "settings": return try window(name, &arguments)
+        case "send": return try await send(&arguments, call)
+        case "key": return try await key(&arguments, call)
+        case "read": return try read(&arguments, call)
+        case "wait": return try await wait(&arguments, call)
+        case "focus": return try focus(&arguments)
+        case "resize": return try resize(&arguments, call)
+        case "close": return try close(&arguments, call)
+        case "screenshot": return try await screenshot(&arguments, call)
+        default: return nil
+        }
+    }
+
+    // MARK: - What there is
+
+    private func state(of panel: PanelView) -> (name: String, message: String) {
+        if let browser = panel.browser {
+            if let failure = browser.failure { return ("failed", failure.components(separatedBy: "\n")[0]) }
+            return (browser.web.isLoading ? "loading" : "idle", "")
+        }
+        guard let terminal = panel.terminal else { return ("idle", "") }
+        if let activity = terminal.activity {
+            let names: [AgentState: String] = [
+                .working: "working", .blocked: "waiting", .done: "finished", .error: "failed", .idle: "idle",
+            ]
+            return (names[activity.state]!, activity.message)
+        }
+        if terminal.isSettled == true { return ("idle", "") }
+        return (terminal.isReporting ? "idle" : "running", "")
+    }
+
+    private func list(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
+        try arguments.finish()
+        var lines: [String] = []
+        var json: [[String: Any]] = []
+
+        for workspace in tabs.workspaces {
+            lines.append("\(workspace.id)  \(workspace.name)")
+            var sessions: [[String: Any]] = []
+            for session in workspace.sessions {
+                let visible = session === tabs.current
+                lines.append("  \(session.id)\(visible ? "  (on screen)" : "")")
+                var panes: [[String: Any]] = []
+                for panel in session.allPanels() {
+                    let (state, message) = state(of: panel)
+                    let directory = panel.content.workingDirectory ?? ""
+                    var entry: [String: Any] = [
+                        "id": panel.id, "kind": panel.browser == nil ? "terminal" : "browser", "title": panel.content.title,
+                        "directory": directory, "state": state, "focused": visible && panel === session.focused,
+                    ]
+                    if !message.isEmpty { entry["message"] = message }
+                    if let program = panel.terminal?.session.foregroundProgram() { entry["program"] = program }
+                    if let browser = panel.browser { entry["url"] = browser.address }
+                    panes.append(entry)
+
+                    var words = ["    \(panel.id)"]
+                    if let browser = panel.browser {
+                        words += ["browser", browser.address.isEmpty ? "(empty)" : browser.address]
+                        if browser.failure == nil, !browser.address.isEmpty { words.append(browser.title) }
+                    } else {
+                        words.append(entry["program"] as? String ?? panel.terminal?.session.shellName ?? "shell")
+                        words.append((directory as NSString).abbreviatingWithTildeInPath)
+                    }
+                    if panel.browser == nil || state != "idle" { words.append(message.isEmpty ? state : "\(state): \(message)") }
+                    if panel.id == call.request.pane { words.append("(this pane)") }
+                    lines.append(words.joined(separator: "  "))
+                }
+                sessions.append(["id": session.id, "visible": visible, "panes": panes])
+            }
+            json.append(["id": workspace.id, "name": workspace.name, "sessions": sessions])
+        }
+        return Reply(text: lines.joined(separator: "\n"), json: json)
+    }
+
+    // MARK: - Opening
+
+    private func directory(_ arguments: inout Arguments, _ call: Call) throws -> String? {
+        guard let path = try arguments.option("--cwd") else { return nil }
+        let url = call.url(forPath: path)
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue else {
+            throw CommandError("there is no folder at \(url.path)")
+        }
+        return url.path
+    }
+
+    func axis(_ word: String?) throws -> SplitNodeView.Axis {
+        switch word {
+        case nil, "right", "horizontal": return .horizontal
+        case "down", "vertical": return .vertical
+        case let other?: throw CommandError("split right or down, not '\(other)'", status: .usage)
+        }
+    }
+
+    private func split(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
+        let target = try arguments.option("--pane").map(place) ?? here(call)
+        let directory = try directory(&arguments, call) ?? target.panel.content.workingDirectory
+        let focus = arguments.flag("--focus")
+        let command = arguments.command()
+        let axis = try axis(arguments.next())
+        try arguments.finish()
+
+        let terminal = TerminalView(directory: directory)
+        guard let fresh = target.session.split(target.panel, axis: axis, content: terminal, focus: false) else {
+            throw CommandError("could not split \(target.panel.id)")
+        }
+        if focus { tabs.reveal(fresh, in: target.session) }
+        if let command { terminal.run(command) }
+        return Reply(text: fresh.id, json: ["pane": fresh.id, "session": target.session.id])
+    }
+
+    private func new(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
+        let here = try here(call)
+        let directory = try directory(&arguments, call) ?? here.panel.content.workingDirectory
+        let focus = arguments.flag("--focus")
+        let command = arguments.command()
+
+        var workspace = tabs.place(of: here.session)?.workspace ?? tabs.activeWorkspace
+        let existing = try arguments.option("--workspace")
+        let named = try arguments.option("--new-workspace")
+        try arguments.finish()
+        if let existing {
+            guard let index = tabs.workspaces.firstIndex(where: { $0.id == existing || $0.name == existing }) else {
+                throw CommandError("there is no workspace \(existing); see `whir list`")
+            }
+            workspace = index
+        } else if let named {
+            workspace = tabs.appendWorkspace(named: named)
+        }
+
+        let terminal = TerminalView(directory: directory)
+        let session = tabs.addSession(terminal, to: workspace, show: focus)
+        if let command { terminal.run(command) }
+        let id = session.allPanels()[0].id
+        return Reply(text: id, json: ["pane": id, "session": session.id, "workspace": tabs.workspaces[workspace].id])
+    }
+
+    /// What the menus do, for the window in front.
+    private func window(_ name: String, _ arguments: inout Arguments) throws -> Reply {
+        let action = arguments.next()
+        try arguments.finish()
+        switch (name, action) {
+        case ("tab", nil), ("tab", "new"): tabs.addSession()
+        case ("tab", "close"): tabs.closeCurrentSession()
+        case ("tab", "next"): tabs.selectNext()
+        case ("workspace", "new"): tabs.addWorkspace()
+        case ("sidebar", nil): tabs.toggleSidebar()
+        case ("settings", nil): SettingsWindow.shared.show()
+        default: throw CommandError("didn't understand '\(action ?? name)'; see `whir help`", status: .usage)
+        }
+        return Reply()
+    }
+
+    // MARK: - Typing
+
+    private func send(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
+        guard let id = arguments.nextPane() else {
+            throw CommandError("say which pane: whir send p2 \"text\"", status: .usage)
+        }
+        let terminal = try terminal(id)
+        let enter = arguments.flag("--enter")
+        guard let text = try arguments.text().map(call.resolve), !text.isEmpty else {
+            throw CommandError("say what to send", status: .usage)
+        }
+        try await ready(terminal, call)
+        terminal.send(text: text)
+        if enter {
+            // Programs that judge pasting by speed would take a Return that
+            // arrives with the text as part of it.
+            try await Task.sleep(nanoseconds: 120_000_000)
+            terminal.press(.enter)
+        }
+        return Reply()
+    }
+
+    private func key(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
+        guard let id = arguments.nextPane() else {
+            throw CommandError("say which pane: whir key p2 ctrl-c", status: .usage)
+        }
+        let terminal = try terminal(id)
+        var keys: [KeyName] = []
+        while let name = arguments.next() {
+            guard let key = KeyName(name) else {
+                throw CommandError("no key called '\(name)'; try enter, up, ctrl-c or shift-tab", status: .usage)
+            }
+            keys.append(key)
+        }
+        try arguments.finish()
+        guard !keys.isEmpty else { throw CommandError("say which key", status: .usage) }
+        try await ready(terminal, call)
+        for key in keys {
+            terminal.press(key)
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return Reply()
+    }
+
+    private func ready(_ terminal: TerminalView, _ call: Call) async throws {
+        try await poll(every: 0.05, timeout: 8, call) { terminal.isReady && terminal.pending.isEmpty ? () : nil }
+    }
+
+    // MARK: - Reading
+
+    private func read(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
+        guard let id = arguments.nextPane() else { throw CommandError("say which pane: whir read p2", status: .usage) }
+        let panel = try place(id).panel
+        let lines = try arguments.number("--lines").map { max(1, Int(min($0, 1e9))) }
+        let all = arguments.flag("--all")
+        try arguments.finish()
+        guard let terminal = panel.terminal else {
+            throw CommandError("\(id) is a browser; use `whir browser snapshot \(id)` or `whir browser text \(id)`")
+        }
+        let text = terminal.text(lines: all ? nil : lines ?? terminal.ghostty?.rows ?? 24)
+        return Reply(text: text, json: ["pane": id, "text": text])
+    }
+
+    private func wait(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
+        guard let id = arguments.nextPane() else { throw CommandError("say which pane: whir wait p2", status: .usage) }
+        let timeout = try arguments.number("--timeout") ?? 600
+        let text = try arguments.option("--text")
+        let quiet = try arguments.number("--quiet")
+        let exit = arguments.flag("--exit")
+        try arguments.finish()
+        guard [text != nil, quiet != nil, exit].filter({ $0 }).count <= 1 else {
+            throw CommandError("wait for one thing at a time: --text, --quiet or --exit", status: .usage)
+        }
+        let panel = try place(id).panel
+        guard panel.browser == nil || exit else {
+            throw CommandError("\(id) is a browser; use `whir browser wait \(id)`")
+        }
+
+        var since: Date?
+        return try await poll(timeout: timeout, call) { () -> Reply? in
+            guard let panel = self.tabs.find(pane: id)?.panel, let terminal = panel.terminal ?? nil else {
+                if panel.browser != nil, self.tabs.find(pane: id) != nil { return nil }
+                if exit { return Reply(text: "closed", json: ["pane": id, "state": "closed"]) }
+                throw CommandError("\(id) was closed")
+            }
+            if exit { return nil }
+
+            let met: Bool
+            if let text {
+                met = terminal.text(lines: 2000).contains(text)
+            } else if let quiet {
+                met = terminal.isReady && Date().timeIntervalSince(terminal.lastOutput) >= quiet
+            } else {
+                // What was just sent may not have started anything yet, so it
+                // has to stay settled for a moment.
+                guard terminal.isSettled == true else { since = nil; return nil }
+                let start = since ?? Date()
+                since = start
+                met = Date().timeIntervalSince(start) >= 0.8
+            }
+            guard met else { return nil }
+            let (state, message) = self.state(of: panel)
+            var json = ["pane": id, "state": state]
+            if !message.isEmpty { json["message"] = message }
+            return Reply(text: message.isEmpty ? state : "\(state): \(message)", json: json)
+        }
+    }
+
+    private func screenshot(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
+        let place = try arguments.nextPane().map(place) ?? here(call)
+        let file = arguments.next()
+        try arguments.finish()
+        let image: NSImage?
+        if let browser = place.panel.browser { image = try await browser.picture() } else { image = place.panel.terminal?.snapshotImage() }
+        let url = file.map(call.url) ?? FileManager.default.temporaryDirectory
+            .appendingPathComponent("whir-\(place.panel.id)-\(Int(Date().timeIntervalSince1970)).png")
+        guard let tiff = image?.tiffRepresentation, let data = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {
+            throw CommandError("could not take a picture of \(place.panel.id)")
+        }
+        do { try data.write(to: url) } catch { throw CommandError("could not write \(url.path): \(error.localizedDescription)") }
+        return Reply(text: url.path, json: ["pane": place.panel.id, "file": url.path])
+    }
+
+    // MARK: - Arranging
+
+    private func focus(_ arguments: inout Arguments) throws -> Reply {
+        if let id = arguments.nextPane() {
+            try arguments.finish()
+            let place = try place(id)
+            tabs.reveal(place.panel, in: place.session)
+            return Reply()
+        }
+        let word = try arguments.next("pane, or left, right, up, down or waiting")
+        try arguments.finish()
+        switch word {
+        case "left": tabs.current?.focus(direction: .left)
+        case "right": tabs.current?.focus(direction: .right)
+        case "up": tabs.current?.focus(direction: .up)
+        case "down": tabs.current?.focus(direction: .down)
+        case "waiting":
+            guard let panel = tabs.revealWaiting() else { throw CommandError("no agent is waiting") }
+            return Reply(text: panel.id, json: ["pane": panel.id])
+        default: throw CommandError("there is no pane '\(word)'; see `whir list`", status: .usage)
+        }
+        return Reply()
+    }
+
+    private func resize(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
+        let place = try arguments.nextPane().map(place) ?? here(call)
+        let word = try arguments.next("share of its split, such as 30%")
+        try arguments.finish()
+        guard let share = Double(word.hasSuffix("%") ? String(word.dropLast()) : word), (8...92).contains(share) else {
+            throw CommandError("give a share of its split between 8% and 92%", status: .usage)
+        }
+        guard place.session.resize(place.panel, to: share / 100) else {
+            throw CommandError("\(place.panel.id) is alone, so there is nothing to share with")
+        }
+        return Reply()
+    }
+
+    private func close(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
+        let place = try arguments.nextPane().map(place) ?? here(call)
+        if let word = arguments.next(), word != "panel" { throw CommandError("there is no pane '\(word)'; see `whir list`", status: .usage) }
+        try arguments.finish()
+        // By hand this closes the window. As a side effect of tidying up, that
+        // would take every other agent's work with it.
+        guard tabs.workspaces.flatMap(\.sessions).flatMap({ $0.allPanels() }).count > 1 else {
+            throw CommandError("\(place.panel.id) is the last pane, and closing it would quit Whir")
+        }
+        place.session.close(place.panel)
+        return Reply()
+    }
+}

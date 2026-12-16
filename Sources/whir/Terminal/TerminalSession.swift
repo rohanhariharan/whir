@@ -18,7 +18,7 @@ final class TerminalSession {
     /// process is already reaped by then. Not called after `terminate()`.
     var onExit: ((_ status: Int32, _ uptime: TimeInterval) -> Void)?
 
-    func start(cols: Int, rows: Int, directory: String? = nil) {
+    func start(cols: Int, rows: Int, directory: String? = nil, variables extra: [String: String] = [:]) {
         var window = winsize(
             ws_row: UInt16(max(1, rows)),
             ws_col: UInt16(max(1, cols)),
@@ -44,6 +44,10 @@ final class TerminalSession {
         let path = environment["SHELL"] ?? "/bin/zsh"
         let home = environment["HOME"] ?? NSHomeDirectory()
         environment["PWD"] = nil
+        // Ours goes last on the path, so it never hides anything of yours.
+        let searchPath = [environment["PATH"], extra["PATH"]].compactMap { $0 }.joined(separator: ":")
+        environment.merge(extra) { $1 }
+        environment["PATH"] = searchPath
 
         // Everything the child needs is made ready here. Between fork and exec
         // only this thread exists, so anything that allocates can deadlock on a

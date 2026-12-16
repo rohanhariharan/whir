@@ -1,0 +1,201 @@
+import AppKit
+
+extension CommandRunner {
+    func browser(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
+        let name = try arguments.next("browser command; see `whir help browser`")
+        if name == "open" { return try await open(&arguments, call) }
+
+        let (id, browser) = try target(&arguments, call)
+        let wantsSnapshot = arguments.flag("--snapshot")
+        let accept = arguments.flag("--accept")
+
+        /// Do it, let it settle, then say where that left the page.
+        func act(_ action: () async throws -> Void) async throws -> Reply {
+            let asked = try await browser.drive(accepting: accept, action)
+            return try await report(id, browser, asked: asked, accepted: accept, snapshot: wantsSnapshot)
+        }
+
+        switch name {
+        case "goto":
+            let address = try arguments.next("address")
+            try arguments.finish()
+            let url = try url(address, call)
+            return try await act { browser.load(url) }
+        case "back":
+            try arguments.finish()
+            guard browser.web.canGoBack else { throw CommandError("there is no page to go back to") }
+            return try await act { browser.goBack(nil) }
+        case "forward":
+            try arguments.finish()
+            guard browser.web.canGoForward else { throw CommandError("there is no page to go forward to") }
+            return try await act { browser.goForward(nil) }
+        case "reload":
+            try arguments.finish()
+            return try await act { browser.reload(nil) }
+
+        case "snapshot":
+            let interactive = arguments.flag("--interactive")
+            try arguments.finish()
+            return try await outline(id, browser, interactive: interactive)
+        case "text":
+            let selector = try arguments.text() ?? ""
+            let text = try await browser.call("text", selector) as? String ?? ""
+            return Reply(text: text, json: ["pane": id, "url": browser.address, "text": text])
+        case "console":
+            let clear = arguments.flag("--clear")
+            try arguments.finish()
+            let lines = browser.console
+            if clear { browser.console = [] }
+            return Reply(
+                text: lines.map { "\($0.level): \($0.text)" }.joined(separator: "\n"),
+                json: lines.map { ["level": $0.level, "text": $0.text] }
+            )
+
+        case "click", "hover":
+            let element = try arguments.text() ?? ""
+            guard !element.isEmpty else { throw CommandError("say what to \(name): a ref like e4, or a CSS selector", status: .usage) }
+            return try await act { try await browser.call(name, element) }
+        case "fill", "select":
+            let element = try arguments.next("field: a ref like e4, or a CSS selector")
+            // An empty string is how a field is cleared, so it has to be said.
+            guard let value = try arguments.text().map(call.resolve) else {
+                throw CommandError("say what to \(name == "fill" ? "put in it" : "choose")", status: .usage)
+            }
+            return try await act { try await browser.call(name, element, value) }
+        case "type":
+            guard let text = try arguments.text().map(call.resolve), !text.isEmpty else { throw CommandError("say what to type", status: .usage) }
+            return try await act { try await browser.call("type", text) }
+        case "press":
+            let key = try arguments.next("key, such as enter or tab")
+            try arguments.finish()
+            return try await act { try browser.press(key) }
+        case "scroll":
+            let place = try arguments.next("way: up, down, top, bottom, or an element")
+            try arguments.finish()
+            let where_ = try await browser.call("scroll", place) as? String ?? ""
+            return Reply(text: where_, json: ["pane": id, "position": where_])
+
+        case "eval":
+            let timeout = try arguments.number("--timeout") ?? 15
+            guard let code = try arguments.text().map(call.resolve), !code.isEmpty else { throw CommandError("say what to run", status: .usage) }
+            var result: Any = NSNull()
+            let asked = try await browser.drive(accepting: accept) { result = try await browser.evaluate(code, timeout: timeout) }
+            var text = result as? String ?? ""
+            if !(result is String), !(result is NSNull),
+               let data = try? JSONSerialization.data(withJSONObject: result, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes]) {
+                text = String(decoding: data, as: UTF8.self)
+            }
+            return Reply(text: ([text] + asked.map(Self.describe(accept))).filter { !$0.isEmpty }.joined(separator: "\n"), json: result)
+
+        case "wait":
+            let timeout = try arguments.number("--timeout") ?? 30
+            let text = try arguments.option("--text")
+            let element = try arguments.option("--element")
+            let gone = try arguments.option("--gone")
+            let address = try arguments.option("--url")
+            try arguments.finish()
+            if text == nil, element == nil, gone == nil, address == nil {
+                try await browser.waitForLoad(timeout: timeout)
+            } else {
+                let _: Bool = try await poll(every: 0.15, timeout: timeout, call) {
+                    if let failure = browser.failure { throw CommandError(failure) }
+                    guard !browser.web.isLoading || browser.web.url != nil else { return nil }
+                    if let address, !browser.address.contains(address) { return nil }
+                    do {
+                        if let text, (try await browser.call("text", "") as? String)?.contains(text) != true { return nil }
+                        if let element, try await browser.call("has", element) as? Bool != true { return nil }
+                        if let gone, try await browser.call("has", gone) as? Bool != false { return nil }
+                    } catch let error as CommandError where error.status == .interrupted { return nil }
+                    return true
+                }
+            }
+            return try await report(id, browser, asked: [], accepted: false, snapshot: wantsSnapshot)
+
+        default:
+            throw CommandError("no browser command called '\(name)'; see `whir help browser`", status: .usage)
+        }
+    }
+
+    // MARK: - Which browser
+
+    /// The one named, or the only one beside the caller.
+    private func target(_ arguments: inout Arguments, _ call: Call) throws -> (id: String, browser: BrowserView) {
+        if let id = arguments.nextPane() {
+            guard let browser = try place(id).panel.browser else { throw CommandError("\(id) is a terminal, not a browser") }
+            return (id, browser)
+        }
+        let nearby = try here(call).session.allPanels().filter { $0.browser != nil }
+        guard let only = nearby.first, let browser = only.browser else {
+            throw CommandError("no browser is open here; start one with `whir browser open`")
+        }
+        guard nearby.count == 1 else {
+            throw CommandError("say which browser: \(nearby.map(\.id).joined(separator: ", "))", status: .usage)
+        }
+        return (only.id, browser)
+    }
+
+    private func url(_ text: String, _ call: Call) throws -> URL {
+        // A file in the caller's folder needs no `./`, as with any other command.
+        let file = call.url(forPath: text)
+        if !text.contains(":"), FileManager.default.fileExists(atPath: file.path) { return file }
+        guard let url = BrowserView.url(from: text, directory: call.request.directory, searching: false) else {
+            throw CommandError("'\(text)' is not an address or a file", status: .usage)
+        }
+        return url
+    }
+
+    private func open(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
+        let target = try arguments.option("--pane").map(place) ?? here(call)
+        let focus = arguments.flag("--focus")
+        let wantsSnapshot = arguments.flag("--snapshot")
+        let axis: SplitNodeView.Axis = arguments.flag("--down") ? .vertical : .horizontal
+        let address = try arguments.next().map { try url($0, call) }
+        try arguments.finish()
+
+        let browser = BrowserView(url: nil, directory: target.panel.content.workingDirectory)
+        guard let fresh = target.session.split(target.panel, axis: axis, content: browser, focus: false) else {
+            throw CommandError("could not open a browser beside \(target.panel.id)")
+        }
+        if focus { tabs.reveal(fresh, in: target.session) }
+        guard let address else { return Reply(text: fresh.id, json: ["pane": fresh.id]) }
+
+        let asked = try await browser.drive(accepting: false) { browser.load(address) }
+        do {
+            var reply = try await report(fresh.id, browser, asked: asked, accepted: false, snapshot: wantsSnapshot)
+            reply.text = fresh.id + "\n" + reply.text
+            return reply
+        } catch let error as CommandError {
+            // The pane is there either way, and the caller has to know its name.
+            throw CommandError("\(fresh.id): \(error.message)", status: error.status)
+        }
+    }
+
+    // MARK: - Saying what happened
+
+    private static func describe(_ accepted: Bool) -> (String) -> String {
+        { "the page asked: \($0) (answered \(accepted ? "yes" : "no"))" }
+    }
+
+    private func report(
+        _ id: String, _ browser: BrowserView, asked: [String], accepted: Bool, snapshot: Bool
+    ) async throws -> Reply {
+        if let failure = browser.failure { throw CommandError(failure.replacingOccurrences(of: "\n", with: " ")) }
+        var lines = [browser.title, browser.address] + asked.map(Self.describe(accepted))
+        var json: [String: Any] = ["pane": id, "title": browser.title, "url": browser.address]
+        if !asked.isEmpty { json["dialogs"] = asked }
+        if browser.web.isLoading { lines.append("(still loading)") }
+        if snapshot {
+            let outline = try await outline(id, browser, interactive: false)
+            lines += ["", outline.text]
+            json["snapshot"] = outline.text
+        }
+        return Reply(text: lines.joined(separator: "\n"), json: json)
+    }
+
+    private func outline(_ id: String, _ browser: BrowserView, interactive: Bool) async throws -> Reply {
+        let result = try await browser.call("snapshot", browser.lastRef, interactive) as? [String: Any]
+        browser.lastRef = result?["lastRef"] as? Int ?? browser.lastRef
+        let text = result?["text"] as? String ?? ""
+        return Reply(text: text, json: ["pane": id, "title": browser.title, "url": browser.address, "snapshot": text])
+    }
+}

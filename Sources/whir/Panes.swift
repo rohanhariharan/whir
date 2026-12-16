@@ -1,19 +1,22 @@
 import AppKit
 
-/// A panel is the only thing that ever holds a terminal: one shell, one
-/// rounded surface. Splits make more of them; there is no bare-terminal case.
+/// A panel is the only thing that ever holds a terminal or a browser: one of
+/// them, one rounded surface. Splits make more; nothing is ever shown bare.
 final class PanelView: NSView {
-    let terminal: TerminalView
+    let content: PaneContent
+    /// What commands call this panel.
+    let id = ShortID.next("p")
+    var terminal: TerminalView? { content as? TerminalView }
+    var browser: BrowserView? { content as? BrowserView }
     private var findBar: FindBar?
     weak var split: SplitNodeView?
-    let id = UUID()
 
     var isFocused = false {
         didSet { updateEdge() }
     }
 
-    init(directory: String?) {
-        terminal = TerminalView(directory: directory)
+    init(_ content: PaneContent) {
+        self.content = content
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 10
@@ -21,13 +24,14 @@ final class PanelView: NSView {
         layer?.backgroundColor = Theme.current.pane.cgColor
         layer?.borderWidth = 0
 
-        terminal.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(terminal)
+        terminal?.paneID = id
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
         NSLayoutConstraint.activate([
-            terminal.leadingAnchor.constraint(equalTo: leadingAnchor),
-            terminal.trailingAnchor.constraint(equalTo: trailingAnchor),
-            terminal.topAnchor.constraint(equalTo: topAnchor),
-            terminal.bottomAnchor.constraint(equalTo: bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.topAnchor.constraint(equalTo: topAnchor),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
 
@@ -57,11 +61,11 @@ final class PanelView: NSView {
     func showFind() {
         if let findBar { return findBar.focus() }
         let bar = FindBar(frame: .zero)
-        bar.onChange = { [weak self] in self?.terminal.look(for: $0) }
-        bar.onOlder = { [weak self] in self?.terminal.selectMatch(older: true) }
-        bar.onNewer = { [weak self] in self?.terminal.selectMatch(older: false) }
+        bar.onChange = { [weak self] in self?.content.look(for: $0) }
+        bar.onOlder = { [weak self] in self?.content.selectMatch(older: true) }
+        bar.onNewer = { [weak self] in self?.content.selectMatch(older: false) }
         bar.onClose = { [weak self] in self?.hideFind() }
-        terminal.onSearch = { [weak bar] in bar?.show(current: $0, total: $1) }
+        content.onSearch = { [weak bar] in bar?.show(current: $0, total: $1) }
         addSubview(bar)
         findBar = bar
         placeFind()
@@ -69,21 +73,22 @@ final class PanelView: NSView {
     }
 
     func findNext(older: Bool) {
-        if findBar == nil { showFind() } else { terminal.selectMatch(older: older) }
+        if findBar == nil { showFind() } else { content.selectMatch(older: older) }
     }
 
     private func hideFind() {
         findBar?.removeFromSuperview()
         findBar = nil
-        terminal.onSearch = nil
-        terminal.endSearch()
-        window?.makeFirstResponder(terminal)
+        content.onSearch = nil
+        content.endSearch()
+        window?.makeFirstResponder(content.keyboardTarget)
     }
 
     private func placeFind() {
         let width = min(FindBar.size.width, bounds.width - 16)
         findBar?.frame = NSRect(
-            x: bounds.width - width - 8, y: bounds.height - FindBar.size.height - 8,
+            x: bounds.width - width - 8,
+            y: bounds.height - FindBar.size.height - 8 - (browser == nil ? 0 : BrowserView.barHeight),
             width: width, height: FindBar.size.height
         )
     }

@@ -21,6 +21,7 @@ final class SettingsWindow: NSWindowController {
         }
         add("Notifications", symbol: "bell", NotificationSettings(sounds: .shared))
         add("Keyboard", symbol: "keyboard", KeyboardSettings())
+        add("Agents", symbol: "sparkles", AgentSettings())
 
         let window = NSWindow(contentViewController: tabs)
         window.styleMask = [.titled, .closable]
@@ -36,6 +37,26 @@ final class SettingsWindow: NSWindowController {
         if !window.isVisible { window.center() }
         showWindow(nil)
         window.makeKeyAndOrderFront(nil)
+    }
+}
+
+private struct AgentSettings: View {
+    @State private var allowsControl = Preferences.allowsControl
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Let programs control Whir", isOn: $allowsControl)
+                    .onChange(of: allowsControl) { _, value in Preferences.allowsControl = value }
+            } footer: {
+                Text("Agents can open, read and type into any pane, and use pages you are signed in to in Whir's browser.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

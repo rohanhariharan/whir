@@ -54,6 +54,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
     func show(current: Int?, total: Int) {
         if field.stringValue.isEmpty { count.stringValue = "" }
+        else if total < 0 { count.stringValue = "" }  // found, but not counted
         else if total == 0 { count.stringValue = "Not found" }
         else { count.stringValue = current.map { "\($0 + 1) of \(total)" } ?? "\(total)" }
     }

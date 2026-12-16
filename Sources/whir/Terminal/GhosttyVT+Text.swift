@@ -81,10 +81,14 @@ extension GhosttyVT {
     /// The selected text, with lines the terminal wrapped joined back together.
     var selectedText: String? {
         var selection = GhosttySelection()
-        guard let terminal,
-              ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &selection) == GHOSTTY_SUCCESS
+        guard ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_SELECTION, &selection) == GHOSTTY_SUCCESS
         else { return nil }
+        return plainText(of: selection)
+    }
 
+    func plainText(of selection: GhosttySelection) -> String? {
+        guard let terminal else { return nil }
+        var selection = selection
         var formatter: GhosttyFormatter?
         guard ghostty_formatter_terminal_new(nil, &formatter, terminal) == GHOSTTY_SUCCESS, let formatter
         else { return nil }
@@ -159,5 +163,24 @@ extension GhosttyVT {
         var bytes = [UInt8](repeating: 0, count: count)
         guard ghostty_grid_ref_hyperlink_uri(&ref, &bytes, count, &count) == GHOSTTY_SUCCESS else { return nil }
         return String(decoding: bytes.prefix(count), as: UTF8.self)
+    }
+}
+
+extension GhosttyVT {
+    /// The end of the history and the screen as plain text, or all of it.
+    func text(lastRows: Int?) -> String? {
+        guard let terminal else { return nil }
+        let total = scroll.total
+        let first = max(0, total - (lastRows ?? total))
+
+        func ref(_ x: Int, _ y: Int) -> GhosttyGridRef? {
+            var point = GhosttyPoint()
+            point.tag = GHOSTTY_POINT_TAG_SCREEN
+            point.value.coordinate = GhosttyPointCoordinate(x: UInt16(x), y: UInt32(y))
+            var ref = GhosttyGridRef()
+            return ghostty_terminal_grid_ref(terminal, point, &ref) == GHOSTTY_SUCCESS ? ref : nil
+        }
+        guard total > 0, let start = ref(0, first), let end = ref(cols - 1, total - 1) else { return nil }
+        return plainText(of: GhosttySelection(start: start, end: end, rectangle: false))
     }
 }

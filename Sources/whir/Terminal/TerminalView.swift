@@ -6,7 +6,7 @@ import Metal
 /// The terminal surface. It owns the pty, the libghostty terminal and the input,
 /// and hands drawing to a Metal layer: one instanced quad per background,
 /// glyph, underline and cursor.
-final class TerminalView: NSView {
+final class TerminalView: NSView, PaneContent {
     let session = TerminalSession()
     private(set) var ghostty: GhosttyVT?
 
@@ -22,6 +22,17 @@ final class TerminalView: NSView {
     var activity: AgentActivity? { records.summary }
     var onActivity: ((_ old: AgentActivity?, _ new: AgentActivity?) -> Void)?
     private var records = AgentRecords()
+    /// The program in here reports its state, so `activity` can be trusted.
+    var isReporting: Bool { records.isReporting }
+
+    // Being driven by commands: see TerminalView+Control.
+    /// What commands call the panel this is in. The shell is told, so a command
+    /// run in here knows where it is.
+    var paneID: String?
+    /// Input waiting for the shell to be ready for it.
+    var pending: [() -> Void] = []
+    var isReady = false
+    var lastOutput = Date()
 
     private var started = false
     private(set) var cellW: CGFloat = 8
@@ -64,6 +75,8 @@ final class TerminalView: NSView {
 
     /// Where the shell starts. Nil is the home folder.
     private let directory: String?
+    /// Show a page in a panel beside this one.
+    var onOpenPage: ((URL) -> Void)?
     /// This terminal took the keyboard.
     var onFocus: (() -> Void)?
 
@@ -103,6 +116,7 @@ final class TerminalView: NSView {
 
         session.onOutput = { [weak self] chunk in
             guard let self else { return }
+            self.lastOutput = Date()
             self.ghostty?.write(chunk)
             self.requestRender()
         }
@@ -219,7 +233,8 @@ final class TerminalView: NSView {
         guard !started, Animator.running == 0, bounds.width > 40, bounds.height > 40 else { return }
         started = true
         recomputeGrid()
-        session.start(cols: cols, rows: rows, directory: directory)
+        session.start(cols: cols, rows: rows, directory: directory, variables: controlVariables)
+        waitForPrompt()
         startProgramTimer()
 
         if let command = ProcessInfo.processInfo.environment["WHIR_RUN"] {
@@ -376,6 +391,19 @@ final class TerminalView: NSView {
         requestRender()
     }
 
+    // MARK: - PaneContent
+
+    var keyboardTarget: NSView { self }
+    var workingDirectory: String? { session.workingDirectory() ?? directory }
+    /// A running program is its name; an idle shell is the folder it sits in.
+    var title: String {
+        let folder = ((workingDirectory ?? "") as NSString).abbreviatingWithTildeInPath
+        let name = (folder as NSString).lastPathComponent
+        return program ?? (name.isEmpty ? session.shellName : name)
+    }
+    func shutDown() { session.terminate() }
+    func settle() { needsLayout = true }
+
     func endSearch() {
         search = nil
         requestRender()
@@ -423,37 +451,6 @@ final class TerminalView: NSView {
             hasKeyboard: hasKeyboard
         )
     }
-
-    func snapshotImage(to path: String) {
-        guard
-            let image = snapshotImage(),
-            let tiff = image.tiffRepresentation,
-            let rep = NSBitmapImageRep(data: tiff),
-            let data = rep.representation(using: .png, properties: [:])
-        else { return }
-        try? data.write(to: URL(fileURLWithPath: path))
-    }
-
-    /// Dev: encode a left press at the first cell and report the bytes.
-    func debugMousePress() -> [UInt8] {
-        ghostty?.updateMouseSize(
-            screenWidth: bounds.width * scale,
-            screenHeight: bounds.height * scale,
-            cellWidth: cellW * scale,
-            cellHeight: cellH * scale,
-            padLeft: padX * scale,
-            padTop: padY * scale
-        )
-        return ghostty?.encodeMouse(
-            action: GHOSTTY_MOUSE_ACTION_PRESS,
-            button: GHOSTTY_MOUSE_BUTTON_LEFT,
-            x: 10,
-            y: 10,
-            mods: 0
-        ) ?? []
-    }
-
-    func debugForceTracking() -> Int { ghostty?.debugTrackingMode() ?? -1 }
 
     var diagnostics: String {
         guard let ghostty else { return "no terminal\n" }

@@ -104,6 +104,7 @@ final class ChromeButton: NSView {
     private let symbol: String
     /// Something behind this button needs attention.
     var highlighted = false { didSet { if oldValue != highlighted { needsDisplay = true } } }
+    var isEnabled = true { didSet { if oldValue != isEnabled { needsDisplay = true; setAccessibilityEnabled(isEnabled) } } }
     private var hovered = false { didSet { needsDisplay = true } }
     private var pressed = false { didSet { needsDisplay = true } }
 
@@ -122,20 +123,23 @@ final class ChromeButton: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func accessibilityPerformPress() -> Bool {
+        guard isEnabled else { return false }
         onClick?()
         return true
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let theme = Theme.current
-        if hovered || pressed {
+        if isEnabled, hovered || pressed {
             (pressed ? theme.selected : theme.hover).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
         }
         Chrome.draw(
             symbol,
             in: bounds.insetBy(dx: 5.5, dy: 5.5),
-            color: highlighted ? theme.waiting : (hovered ? theme.ink : theme.secondary)
+            color: highlighted ? theme.waiting
+                : !isEnabled ? theme.tertiary.withAlphaComponent(0.45)
+                : hovered ? theme.ink : theme.secondary
         )
     }
 
@@ -159,6 +163,6 @@ final class ChromeButton: NSView {
     override func mouseDown(with event: NSEvent) { pressed = true }
     override func mouseUp(with event: NSEvent) {
         pressed = false
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+        if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
     }
 }

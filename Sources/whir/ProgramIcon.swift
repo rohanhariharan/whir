@@ -25,6 +25,7 @@ enum ProgramIcon {
             return symbolImage("terminal", size: size, color: color)
         }
 
+        if program == "browser" { return symbolImage("globe", size: size, color: color) }
         if let custom = userIcon(for: program) { return custom }
 
         // A shell has no app of its own, so it wears Terminal's.

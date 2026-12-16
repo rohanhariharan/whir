@@ -293,20 +293,6 @@ final class GhosttyVT {
         ghostty_mouse_encoder_set(mouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &size)
     }
 
-    /// Dev: report whether the terminal is asking for mouse events at all.
-    func debugTrackingMode() -> Int {
-        guard let mouseEncoder else { return -1 }
-        var size = GhosttyMouseEncoderSize()
-        size.size = MemoryLayout<GhosttyMouseEncoderSize>.size
-        _ = size
-        // force a known mode to see if the encoder can produce anything
-        var forced: GhosttyMouseTrackingMode = GHOSTTY_MOUSE_TRACKING_NORMAL
-        let result = ghostty_mouse_encoder_set(
-            mouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_EVENT, &forced
-        )
-        return Int(result.rawValue)
-    }
-
     // MARK: - Input
 
     /// Encode a key press, repeat or release. The encoder is told the terminal's

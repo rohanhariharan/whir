@@ -136,7 +136,10 @@ extension TerminalView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
         if let link = link(at: cell(at: event)) {
-            for (title, action) in [("Open Link", #selector(openLink(_:))), ("Copy Link", #selector(copyLink(_:)))] {
+            var choices = [("Open Link", #selector(openLink(_:)))]
+            if link.address.lowercased().hasPrefix("http") { choices.append(("Open Link in Pane", #selector(openLinkInPane(_:)))) }
+            choices.append(("Copy Link", #selector(copyLink(_:))))
+            for (title, action) in choices {
                 let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
                 item.target = self
                 item.representedObject = link.address

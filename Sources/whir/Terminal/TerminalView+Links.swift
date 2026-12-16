@@ -98,6 +98,11 @@ extension TerminalView {
         open(TerminalLink(address: address, row: 0, columns: [:]))
     }
 
+    @objc func openLinkInPane(_ sender: NSMenuItem) {
+        guard let address = sender.representedObject as? String, let url = URL(string: address) else { return }
+        onOpenPage?(url)
+    }
+
     @objc func copyLink(_ sender: NSMenuItem) {
         guard let address = sender.representedObject as? String else { return }
         NSPasteboard.general.clearContents()

@@ -4,6 +4,8 @@ import AppKit
 /// panel open, that panel is a child of this view — there is no state where a
 /// terminal is not in a panel.
 final class Session: NSView {
+    /// What commands call this session.
+    let id = ShortID.next("s")
     private var root: NSView
     private(set) var focused: PanelView?
     /// Called when the last panel is asked to close: the tab (or the window)
@@ -12,8 +14,8 @@ final class Session: NSView {
     /// An agent in one of the panels changed state.
     var onActivity: ((TerminalView, _ old: AgentActivity?, _ new: AgentActivity?) -> Void)?
 
-    init(frame: NSRect, directory: String?) {
-        let first = PanelView(directory: directory)
+    init(frame: NSRect, content: PaneContent) {
+        let first = PanelView(content)
         root = first
         super.init(frame: frame)
         wantsLayer = true
@@ -40,7 +42,7 @@ final class Session: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let focused { window?.makeFirstResponder(focused.terminal) }
+        if let focused { window?.makeFirstResponder(focused.content.keyboardTarget) }
         refreshFocus()
     }
 
@@ -63,7 +65,7 @@ final class Session: NSView {
         focused = panel
         // A session in the background keeps its own idea of focus without
         // taking the keyboard from the one on screen.
-        if !isHiddenOrHasHiddenAncestor { window?.makeFirstResponder(panel.terminal) }
+        if !isHiddenOrHasHiddenAncestor { window?.makeFirstResponder(panel.content.keyboardTarget) }
         refreshFocus()
     }
 
@@ -75,38 +77,42 @@ final class Session: NSView {
         }
     }
 
-    private func makePanel(directory: String?) -> PanelView {
-        let panel = PanelView(directory: directory)
-        adopt(panel)
-        return panel
-    }
-
     /// A panel whose shell has exited closes itself, wherever it is.
     private func adopt(_ panel: PanelView) {
-        panel.terminal.onExit = { [weak self, weak panel] in
+        panel.content.onExit = { [weak self, weak panel] in
             guard let self, let panel else { return }
             self.close(panel)
         }
         // A click moves the keyboard by itself; the session has to follow, or
         // the next split or close would act on the panel you just left.
-        panel.terminal.onFocus = { [weak self, weak panel] in
+        panel.content.onFocus = { [weak self, weak panel] in
             guard let self, let panel, self.focused !== panel else { return }
             self.focused = panel
             self.refreshFocus()
         }
-        panel.terminal.onActivity = { [weak self, weak panel] old, new in
+        panel.terminal?.onActivity = { [weak self, weak panel] old, new in
+            guard let self, let terminal = panel?.terminal else { return }
+            self.onActivity?(terminal, old, new)
+        }
+        panel.terminal?.onOpenPage = { [weak self, weak panel] url in
             guard let self, let panel else { return }
-            self.onActivity?(panel.terminal, old, new)
+            self.split(panel, axis: .horizontal, content: BrowserView(url: url, directory: panel.content.workingDirectory))
+        }
+        // A link that asks for a window of its own gets a panel instead.
+        panel.browser?.onOpen = { [weak self, weak panel] fresh in
+            guard let self, let panel else { return }
+            let focus = self.focused === panel
+            self.split(panel, axis: panel.bounds.width > panel.bounds.height ? .horizontal : .vertical, content: fresh, focus: focus)
         }
     }
 
     /// The most urgent thing happening in any panel.
     var activity: AgentActivity? {
-        allPanels().compactMap(\.terminal.activity).max { $0.state < $1.state }
+        allPanels().compactMap(\.terminal?.activity).max { $0.state < $1.state }
     }
 
     func markSeen() {
-        for panel in allPanels() { panel.terminal.markSeen() }
+        for panel in allPanels() { panel.terminal?.markSeen() }
     }
 
     /// Point a node at the split that now holds it. Panels and splits keep that
@@ -123,35 +129,57 @@ final class Session: NSView {
         return firstPanel(in: split.first) ?? firstPanel(in: split.second)
     }
 
+    /// Moving views between splits drops the keyboard on the floor. Put it back
+    /// where it was, so panels can come and go around someone typing.
+    private func keepingKeyboard(_ change: () -> Void) {
+        let before = window?.firstResponder
+        change()
+        guard let window, window.firstResponder !== before else { return }
+        // While a text box is edited, the responder is an editor it borrows.
+        let target = ((before as? NSTextView)?.delegate as? NSView) ?? before as? NSView
+        if let target, target.window === window { window.makeFirstResponder(target) }
+    }
+
     // MARK: - Splitting
 
-    func split(_ target: PanelView? = nil, axis: SplitNodeView.Axis) {
-        guard let target = target ?? focused else { return }
-        let fresh = makePanel(directory: target.terminal.session.workingDirectory())
+    /// Without `content`, a shell in the same folder. Without `focus`, the
+    /// keyboard stays where it is: an agent opening a panel must not catch
+    /// whatever you are typing somewhere else.
+    @discardableResult
+    func split(
+        _ target: PanelView? = nil, axis: SplitNodeView.Axis, content: PaneContent? = nil, focus takesFocus: Bool = true
+    ) -> PanelView? {
+        guard let target = target ?? focused else { return nil }
+        let fresh = PanelView(content ?? TerminalView(directory: target.content.workingDirectory))
+        adopt(fresh)
 
         // The new node starts with all of the space given to the existing
         // panel and nothing to the new one, then the halves pull apart.
-        let container = SplitNodeView(axis: axis, ratio: 1, first: target, second: fresh)
-        container.gutter = 0
-
-        if let parent = target.split {
-            if parent.first === target { parent.first = container } else { parent.second = container }
-            container.parentSplit = parent
-            parent.addSubview(container)
-            parent.needsLayout = true
-            parent.layoutSubtreeIfNeeded()
-        } else {
-            root = container
-            addSubview(container)
-            container.frame = bounds
+        var made: SplitNodeView?
+        keepingKeyboard {
+            let container = SplitNodeView(axis: axis, ratio: 1, first: target, second: fresh)
+            container.gutter = 0
+            made = container
+            if let parent = target.split {
+                if parent.first === target { parent.first = container } else { parent.second = container }
+                container.parentSplit = parent
+                parent.addSubview(container)
+                parent.needsLayout = true
+                parent.layoutSubtreeIfNeeded()
+            } else {
+                root = container
+                addSubview(container)
+                container.frame = bounds
+            }
         }
+        let container = made!
 
         target.split = container
         fresh.split = container
         fresh.alphaValue = 0
         fresh.layer?.transform = CATransform3DMakeScale(0.97, 0.97, 1)
 
-        focus(fresh)
+        if takesFocus { focus(fresh) } else { refreshFocus() }
 
         Animator.run(duration: 0.32, { [weak self, weak container, weak fresh] t in
             guard let self, let container, let fresh else { return }
@@ -166,11 +194,25 @@ final class Session: NSView {
         }, completion: { [weak self] in
             self?.settle()
         })
+        return fresh
     }
 
-    /// Panes have stopped moving: let every terminal take its final size.
+    /// Panes have stopped moving: let everything take its final size.
     func settle() {
-        for panel in allPanels() { panel.terminal.needsLayout = true }
+        for panel in allPanels() { panel.content.settle() }
+        // Nothing lays out a hidden view until it is shown, and a shell in the
+        // background needs its size now.
+        if isHiddenOrHasHiddenAncestor { layoutSubtreeIfNeeded() }
+    }
+
+    /// Give a panel this share of the split it is in.
+    func resize(_ panel: PanelView, to share: CGFloat) -> Bool {
+        guard let split = panel.split else { return false }
+        split.ratio = split.first === panel ? share : 1 - share
+        split.needsLayout = true
+        split.layoutSubtreeIfNeeded()
+        window?.invalidateCursorRects(for: split)
+        return true
     }
 
     // MARK: - Closing
@@ -185,40 +227,42 @@ final class Session: NSView {
         let sibling = split.first === target ? split.second : split.first
         let grand = split.parentSplit
 
-        if let grand {
-            if grand.first === split { grand.first = sibling } else { grand.second = sibling }
-            split.removeFromSuperview()
-            sibling.removeFromSuperview()
-            grand.addSubview(sibling)
-            setParent(grand, of: sibling)
-            grand.needsLayout = true
-            grand.layoutSubtreeIfNeeded()
-        } else {
-            split.removeFromSuperview()
-            root = sibling
-            sibling.removeFromSuperview()
-            addSubview(sibling)
-            setParent(nil, of: sibling)
-            sibling.frame = bounds
+        keepingKeyboard {
+            if let grand {
+                if grand.first === split { grand.first = sibling } else { grand.second = sibling }
+                split.removeFromSuperview()
+                sibling.removeFromSuperview()
+                grand.addSubview(sibling)
+                setParent(grand, of: sibling)
+                grand.needsLayout = true
+                grand.layoutSubtreeIfNeeded()
+            } else {
+                split.removeFromSuperview()
+                root = sibling
+                sibling.removeFromSuperview()
+                addSubview(sibling)
+                setParent(nil, of: sibling)
+                sibling.frame = bounds
+            }
         }
 
-        target.terminal.session.terminate()
-        target.terminal.removeFromSuperview()
+        target.content.shutDown()
+        target.content.removeFromSuperview()
         target.removeFromSuperview()
 
         // Closing the panel you are in hands the keyboard to whatever takes its
         // place. One that closes elsewhere must not move it.
         if target === focused, let next = firstPanel(in: sibling) {
             focus(next)
-        } else if let focused {
-            focus(focused)
+        } else {
+            refreshFocus()
         }
     }
 
     /// Let go of every session in this tree.
     func tearDown() {
         for panel in allPanels() {
-            panel.terminal.session.terminate()
+            panel.content.shutDown()
         }
     }
 

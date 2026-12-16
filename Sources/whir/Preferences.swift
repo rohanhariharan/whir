@@ -11,6 +11,14 @@ enum Preferences {
         set { UserDefaults.standard.set(newValue, forKey: optionKey) }
     }
 
+    private static let controlKey = "whir.agents.allowsControl"
+
+    /// Whether commands are answered at all.
+    static var allowsControl: Bool {
+        get { UserDefaults.standard.object(forKey: controlKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: controlKey) }
+    }
+
     static func registerDefaults() {
         // Holding a key in a terminal repeats it. The accent menu would stop that.
         UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])

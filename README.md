@@ -87,24 +87,59 @@ A session shows its most urgent pane, and a folded workspace its most urgent
 session. With the sidebar closed, its button turns amber when an agent is
 waiting. An agent that goes from working straight to idle counts as finished.
 
+`⇧⌘A` goes to the next agent waiting for you.
+
 Needs you, finished and failed each have a sound, set in Settings (`⌘,`). The
 pane you are typing in stays silent.
 
-## CLI
+## Commands
 
-The app listens on `~/Library/Application Support/whir/control.sock`, and the
-same binary speaks to it. No separate client to install.
+The app's own binary is also the command that controls it. In a pane it is on the
+path as `whir`, and `$WHIR_PANE` is the pane's name.
 
 ```sh
-whir split right        # or: whir split, whir panel
-whir split down
-whir close
-whir focus left|right|up|down
-whir settings
-whir shot /tmp/x.png    # dev: capture the window without quitting
+whir list
+whir split right -- npm test     # prints the new pane's name, e.g. p2
+whir send p2 "git status" --enter
+whir key p2 ctrl-c
+whir read p2 --lines 200
+whir wait p2                     # until it is done or needs an answer
+whir browser open localhost:3000
+whir browser snapshot            # the page as an outline, with refs
+whir browser click e4
 ```
 
-Point `whir` at the built binary for now: `./.build/debug/whir split right`.
+`whir help` and `whir help browser` list the rest. `--json` gives output for
+programs. Exit codes: 0 done, 1 failed, 2 not understood, 3 ran out of time.
+
+`whir guide` teaches an agent all of this, and `whir skill install` saves that
+guide where Claude Code finds it.
+
+Nothing a command opens takes the keyboard unless it is given `--focus`, and a
+command won't close the last pane.
+
+**Who can use it.** The socket, `~/Library/Application Support/whir/control.sock`,
+is readable only by you. Any program running as you can use it, so an agent that
+may run `whir` can type into your other panes and use pages you are signed in to
+in Whir's browser. Settings → Agents turns commands off.
+
+## Browser
+
+| binding | action |
+|---|---|
+| `⇧⌘B` | open a browser beside this pane |
+| `⌘L` | edit the address |
+| `⌘R`, `⌘[`, `⌘]` | reload, back, forward |
+| `⌘F` | find in the page |
+
+It is WebKit, with sign-ins of its own. A link that opens a window opens a pane.
+Right-click a link in a terminal to open it in one.
+
+Agents read and use pages through `agent.js`, which runs where the page can't see
+it. Clicks are sent by script, so a page can tell them from a person's; keys are
+real. Clicks refuse what a person couldn't reach: hidden, disabled or covered.
+A page's questions are answered no unless the command says `--accept`. Agents
+can't choose files to upload or save downloads.
 
 ## Dev hooks
 
@@ -113,7 +148,13 @@ Point `whir` at the built binary for now: `./.build/debug/whir split right`.
 | `WHIR_APPEARANCE=light` | force a light appearance |
 | `WHIR_RUN="ls -la"` | type a command into the shell 0.7s after launch |
 | `WHIR_SHOT=/tmp/x.png` | screenshot the window after 2s and quit |
-| `WHIR_DEBUG=1` | stroke the cell rects so layout can be checked |
+| `WHIR_BACKGROUND=1` | start behind other windows, for tests |
+| `WHIR_SOCKET=/tmp/x.sock` | listen and speak somewhere else |
+
+`whir shot x.png` captures the window, and `whir screenshot p1 x.png` one pane.
+
+`Scripts/test-control.py` starts a copy in the background and drives it through
+the commands above, terminals and browser both.
 
 ## Rendering
 
@@ -123,9 +164,8 @@ call per frame. Backgrounds, underlines and the cursor are the same quad with a
 white texel, so there is a single shader. Redraws are coalesced to one per run
 loop turn.
 
-`whir metalshot /tmp/x.png` renders the surface offscreen and writes a PNG —
-the window server will not hand back our own Metal content without
-screen-recording permission.
+Screenshots render the surface offscreen: the window server will not hand back
+our own Metal content without screen-recording permission.
 
 ## Type
 
@@ -161,11 +201,13 @@ it as a binary target.
 ## Shape
 
 ```
-AppDelegate            window, menu, control socket
+AppDelegate            window, menu
+  CommandRunner        answers `whir` commands
   TabHost              workspaces, sessions, the sidebar
     Session            the split tree; always >= 1 panel
       SplitNodeView    two children + a draggable gutter, ratio-driven
-        PanelView      rounded surface, one terminal, the find bar
+        PanelView      rounded surface, the find bar
+          BrowserView      a page, and what agents do to it
           TerminalView     keyboard, pointer, links, clipboard
             GhosttyVT        libghostty-vt
             MetalSurface     draws the grid

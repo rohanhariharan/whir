@@ -1,9 +1,12 @@
 import AppKit
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow!
     private var tabs: TabHost!
     private let control = ControlServer()
+    private var commands: CommandRunner?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
 
@@ -45,8 +48,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         window.contentView = content
         window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if ProcessInfo.processInfo.environment["WHIR_BACKGROUND"] == nil {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            // For tests: behind everything, so they can run while you work.
+            window.orderBack(nil)
+        }
 
         NotificationCenter.default.addObserver(
             self, selector: #selector(mainWindowWillClose),
@@ -73,88 +81,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         true
     }
 
-    // MARK: - Chrome
-
     // MARK: - Control
 
     private func startControl() {
-        control.onCommand = { [weak self] command in
-            self?.handle(command)
-        }
-        _ = control.start()
+        let runner = CommandRunner(tabs: tabs)
+        runner.develop = { [weak self] words, request in try await self?.develop(words, request) }
+        control.onRequest = { runner.answer($0, $1) }
+        commands = runner
+        if control.start() { CommandLink.install() }
     }
 
-    private func handle(_ command: String) {
-        let lower = command.lowercased()
-
-        switch lower {
-        case "split right", "split", "panel", "split horizontal":
-            tabs.current?.split(axis: .horizontal)
-        case "split down", "split vertical":
-            tabs.current?.split(axis: .vertical)
-        case "close", "close panel":
-            tabs.current?.close()
-        case "focus left":
-            tabs.current?.focus(direction: .left)
-        case "focus right":
-            tabs.current?.focus(direction: .right)
-        case "focus up":
-            tabs.current?.focus(direction: .up)
-        case "focus down":
-            tabs.current?.focus(direction: .down)
-        case "tab new", "tab":
-            tabs.addSession()
-        case "tab close":
-            tabs.closeCurrentSession()
-        case "tab next":
-            tabs.selectNext()
-        case "sidebar", "toggle sidebar":
-            tabs.toggleSidebar()
-        case "workspace new":
-            tabs.addWorkspace()
-        case "settings":
-            SettingsWindow.shared.show()
-        default:
-            if lower == "where" {
-                let frame = window.frame
-                let screen = window.screen?.frame.height ?? 0
-                let line = "\(frame.minX) \(frame.minY) \(frame.width) \(frame.height) \(screen)"
-                try? line.write(toFile: "/tmp/whir.frame", atomically: true, encoding: .utf8)
-                return
-            }
-            if lower == "vt" {
-                let text = tabs.current?.focused?.terminal.diagnostics ?? "no panel\n"
-                try? text.write(toFile: "/tmp/whir.vt", atomically: true, encoding: .utf8)
-                return
-            }
-            if lower == "frames" {
-                var out = "content=\(window.contentView!.bounds)\n"
-                if let host = tabs {
-                    out += "host=\(host.bounds)\n"
-                    out += host.dumpFrames
-                }
-                try? out.write(toFile: "/tmp/whir.frames", atomically: true, encoding: .utf8)
-                return
-            }
-            if lower == "mouse" {
-                guard let terminal = tabs.current?.focused?.terminal else { return }
-                var bytes = terminal.debugMousePress()
-                let modeResult = bytes.isEmpty ? terminal.debugForceTracking() : -2
-                if bytes.isEmpty { bytes = terminal.debugMousePress() }
-                let hex = bytes.map { String(format: "%02x", $0) }.joined(separator: " ")
-                try? "mouse=\(hex)\ncount=\(bytes.count)\nforced=\(modeResult)\n"
-                    .write(toFile: "/tmp/whir.mouse", atomically: true, encoding: .utf8)
-                return
-            }
-            if lower.hasPrefix("metalshot ") {
-                let path = String(command.dropFirst(10)).trimmingCharacters(in: .whitespaces)
-                tabs.current?.focused?.terminal.snapshotImage(to: path)
-                return
-            }
-            if lower.hasPrefix("shot ") {
-                let path = String(command.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-                capture(to: path)
-            }
+    /// Dev hooks, for checking what is on screen without looking at it.
+    @MainActor
+    private func develop(_ words: [String], _ request: ControlRequest) async throws -> String? {
+        switch words.first {
+        case "shot":
+            guard words.count == 2 else { throw CommandError("say where to save it", status: .usage) }
+            let path = URL(fileURLWithPath: words[1], relativeTo: URL(fileURLWithPath: request.directory, isDirectory: true)).path
+            await capture(to: path)
+            return path
+        case "frames": return "content=\(window.contentView!.bounds)\nhost=\(tabs.bounds)\n" + tabs.dumpFrames
+        case "vt": return tabs.current?.focused?.terminal?.diagnostics ?? "no terminal"
+        default: return nil
         }
     }
 
@@ -173,6 +121,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func findOlder(_ sender: Any?) { tabs.current?.focused?.findNext(older: true) }
     @objc private func findNewer(_ sender: Any?) { tabs.current?.focused?.findNext(older: false) }
     @objc private func showSettings(_ sender: Any?) { SettingsWindow.shared.show() }
+    @objc private func openBrowser(_ sender: Any?) {
+        guard let session = tabs.current else { return }
+        session.split(axis: .horizontal, content: BrowserView(url: nil, directory: session.focused?.content.workingDirectory))
+    }
+    @objc private func goToWaiting(_ sender: Any?) { if tabs.revealWaiting() == nil { NSSound.beep() } }
+    @objc private func browserAddress(_ sender: Any?) { tabs.current?.focused?.browser?.editAddress() }
+    @objc private func browserReload(_ sender: Any?) { tabs.current?.focused?.browser?.reload(sender) }
+    @objc private func browserBack(_ sender: Any?) { tabs.current?.focused?.browser?.goBack(sender) }
+    @objc private func browserForward(_ sender: Any?) { tabs.current?.focused?.browser?.goForward(sender) }
     @objc private func focusLeft(_ sender: Any?) { tabs.current?.focus(direction: .left) }
     @objc private func focusRight(_ sender: Any?) { tabs.current?.focus(direction: .right) }
     @objc private func focusUp(_ sender: Any?) {
@@ -187,47 +144,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Screenshot hook
 
-    private func capture(to path: String) {
-        // AppKit can't see Metal content, so each visible terminal is rendered
-        // offscreen and drawn into the capture where it sits.
+    @MainActor
+    private func capture(to path: String) async {
         guard let content = window.contentView else { return }
         let view = content.superview ?? content
-        if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-            view.cacheDisplay(in: view.bounds, to: rep)
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-            for panel in tabs.current?.allPanels() ?? [] {
-                guard let image = panel.terminal.snapshotImage() else { continue }
-                let frame = panel.terminal.convert(panel.terminal.bounds, to: nil)
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+
+        // AppKit sees neither Metal nor web content, so each panel is asked for
+        // its own picture and drawn into the capture where it sits.
+        var pictures: [(view: NSView, image: NSImage, size: NSSize)] = []
+        for panel in tabs.current?.allPanels() ?? [] {
+            if let terminal = panel.terminal, let image = terminal.snapshotImage() {
                 let scale = window.backingScaleFactor
-                let size = NSSize(width: image.size.width / scale, height: image.size.height / scale)
-                // Inset past the rounded corners and the focus edge.
-                NSBezierPath(rect: frame.insetBy(dx: 4, dy: 4)).addClip()
-                image.draw(in: NSRect(
-                    x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height
-                ))
-                NSGraphicsContext.current?.cgContext.resetClip()
-                // Whatever sits over the terminal was just painted out.
-                for overlay in panel.subviews where overlay !== panel.terminal {
-                    guard let rep = overlay.bitmapImageRepForCachingDisplay(in: overlay.bounds) else { continue }
-                    overlay.cacheDisplay(in: overlay.bounds, to: rep)
-                    rep.draw(
-                        in: overlay.convert(overlay.bounds, to: nil), from: .zero,
-                        operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil
-                    )
-                }
+                pictures.append((terminal, image, NSSize(width: image.size.width / scale, height: image.size.height / scale)))
+            } else if let browser = panel.browser, let image = try? await browser.picture() {
+                pictures.append((browser.web, image, image.size))
             }
+        }
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        for picture in pictures {
+            let frame = picture.view.convert(picture.view.bounds, to: nil)
+            NSGraphicsContext.saveGraphicsState()
+            // Inset past the rounded corners and the focus edge.
+            NSBezierPath(rect: frame.insetBy(dx: 4, dy: 4)).addClip()
+            picture.image.draw(in: NSRect(
+                x: frame.minX, y: frame.maxY - picture.size.height, width: picture.size.width, height: picture.size.height
+            ))
             NSGraphicsContext.restoreGraphicsState()
-            if let data = rep.representation(using: .png, properties: [:]) {
-                try? data.write(to: URL(fileURLWithPath: path))
+        }
+        // Whatever sits over a panel was just painted out.
+        for panel in tabs.current?.allPanels() ?? [] {
+            for overlay in panel.subviews where overlay !== panel.content {
+                guard let rep = overlay.bitmapImageRepForCachingDisplay(in: overlay.bounds) else { continue }
+                overlay.cacheDisplay(in: overlay.bounds, to: rep)
+                rep.draw(
+                    in: overlay.convert(overlay.bounds, to: nil), from: .zero,
+                    operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil
+                )
             }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        if let data = rep.representation(using: .png, properties: [:]) {
+            try? data.write(to: URL(fileURLWithPath: path))
         }
     }
 
     private func scheduleScreenshot(to path: String) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-            self?.capture(to: path)
-            NSApp.terminate(nil)
+            Task { @MainActor in
+                await self?.capture(to: path)
+                NSApp.terminate(nil)
+            }
         }
     }
 
@@ -261,6 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let paneMenu = NSMenu(title: "Pane")
         add(paneMenu, "Split Right", #selector(splitRight(_:)), "d")
         add(paneMenu, "Split Down", #selector(splitDown(_:)), "D")
+        add(paneMenu, "Open Browser", #selector(openBrowser(_:)), "b", [.command, .shift])
         paneMenu.addItem(.separator())
         add(paneMenu, "Close Panel", #selector(closePanel(_:)), "w")
         paneMenu.addItem(.separator())
@@ -268,6 +239,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(paneMenu, "Focus Right", #selector(focusRight(_:)), String(UnicodeScalar(NSRightArrowFunctionKey)!), [.command, .option])
         add(paneMenu, "Focus Up", #selector(focusUp(_:)), String(UnicodeScalar(NSUpArrowFunctionKey)!), [.command, .option])
         add(paneMenu, "Focus Down", #selector(focusDown(_:)), String(UnicodeScalar(NSDownArrowFunctionKey)!), [.command, .option])
+        paneMenu.addItem(.separator())
+        add(paneMenu, "Go to Waiting Agent", #selector(goToWaiting(_:)), "a", [.command, .shift])
         paneItem.submenu = paneMenu
         main.addItem(paneItem)
 
@@ -285,6 +258,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editItem.submenu = editMenu
         main.addItem(editItem)
 
+        let browserItem = NSMenuItem()
+        let browserMenu = NSMenu(title: "Browser")
+        add(browserMenu, "Open Address…", #selector(browserAddress(_:)), "l")
+        add(browserMenu, "Reload", #selector(browserReload(_:)), "r")
+        add(browserMenu, "Back", #selector(browserBack(_:)), "[")
+        add(browserMenu, "Forward", #selector(browserForward(_:)), "]")
+        browserItem.submenu = browserMenu
+        main.addItem(browserItem)
+
         NSApp.mainMenu = main
     }
 
@@ -299,5 +281,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.keyEquivalentModifierMask = modifiers
         item.target = self
         menu.addItem(item)
+    }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let browser = tabs.current?.focused?.browser
+        switch item.action {
+        case #selector(browserAddress(_:)), #selector(browserReload(_:)): return browser != nil
+        case #selector(browserBack(_:)): return browser?.web.canGoBack == true
+        case #selector(browserForward(_:)): return browser?.web.canGoForward == true
+        default: return true
+        }
     }
 }
