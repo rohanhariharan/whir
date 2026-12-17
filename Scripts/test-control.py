@@ -492,6 +492,77 @@ def updates(site):
     check("not asked again the same day", lambda: has(ask({"version": "0.11"}, "due"), "available: 0.10,") and same(VISITS, []))
 
 
+def background(site):
+    tasks = lambda: {t["pane"]: t for t in json.loads(whir("bg", "--json"))}  # noqa: E731
+    whir("sidebar"), whir("sidebar")
+    check("nothing in the background", lambda: same((whir("bg"), tasks()), ("", {})))
+    folder = os.path.realpath(tempfile.mkdtemp(dir=HOME))
+    onscreen = [p for p, v in panes().items()]
+    good = whir("bg", "--", "echo out-of-sight; pwd; sleep 1", pane="p1", cwd=folder)
+    bad = whir("bg", "--name", "the  bad\none", "--", "sh", "-c", "sleep 1; echo 'two  words'; exit 3", pane="p1")
+    check("starts and says its name", lambda: same((good[0], bad[0], good in onscreen), ("p", "p", False)))
+    check("  is running", lambda: same([tasks()[p]["state"] for p in (good, bad)], ["running", "running"]))
+    check("  is listed with the panes", lambda: has(whir("list"), "background", good, bad))
+    check("  in the same shape", lambda: same(panes()[good]["command"], "echo out-of-sight; pwd; sleep 1"))
+    check("  can be waited for", lambda: same((whir("wait", good), whir("wait", bad)), ("finished: exit code 0", "failed: exit code 3")))
+    check("  and read", lambda: has(whir("read", good), "out-of-sight", folder))
+    check("  with its words kept apart", lambda: has(whir("read", bad), "two  words"))
+    time.sleep(0.8)
+    check("  says how it ended", lambda: same([(tasks()[p]["state"], tasks()[p].get("exitCode")) for p in (good, bad)], [("finished", 0), ("failed", 3)]))
+    check("  in words too", lambda: has(whir("bg"), f"{bad}  failed: exit code 3", "the bad one"))
+    check("  shows itself", lambda: True if os.path.getsize(whir("screenshot", good, os.path.join(HOME, "bg.png"))) > 1000 else "empty")
+    whir("close", good), whir("close", bad)
+    check("closing forgets it", lambda: same((tasks(), set(panes())), ({}, set(onscreen))))
+
+    plain = whir("bg", "sleep", "30")
+    check("plain words need no dashes", lambda: same(tasks()[plain]["command"], "sleep 30"))
+    check("  but an option among them does", lambda: has(whir("bg", "npm", "run", "x", "--watch", status=2), "whir bg -- "))
+    check("  even one of ours", lambda: has(whir("bg", "npm", "audit", "--json", status=2), "whir bg -- "))
+    check("nothing to run", lambda: has(whir("bg", "--", " ", status=2), "say what to run"))
+    check("a folder that isn't there", lambda: has(whir("bg", "--cwd", "/nope", "--", "ls", status=1), "no folder"))
+    whir("key", plain, "ctrl-c")
+    check("can be typed to", lambda: has(whir("wait", plain), "exit code 130"))
+    time.sleep(0.8)
+    whir("send", plain, "sleep 40", "--enter")
+    time.sleep(2.5)
+    check("  and started again", lambda: same(tasks()[plain]["state"], "running"))
+
+    # On screen, put away, and stopped.
+    whir("focus", plain)
+    time.sleep(0.6)
+    check("opens beside you", lambda: same((panes()[plain]["focused"], "background" in whir("list"), tasks()[plain]["state"]), (True, False, "running")))
+    pid = whir("send", "p1", "true", "--enter") or panes()[plain]["program"]
+    check("  still the same program", lambda: same(pid, "sleep"))
+    whir("develop-close")
+    check("closing its pane puts it away", lambda: same((tasks()[plain]["state"], "background" in whir("list")), ("running", True)))
+    whir("focus", plain)
+    time.sleep(0.6)
+    whir("key", plain, "ctrl-c")
+    whir("wait", plain)
+    time.sleep(0.8)
+    whir("develop-close")
+    check("  unless it has finished", lambda: same((tasks(), plain in panes()), ({}, False)))
+
+    # From inside one.
+    inner = whir("bg", "--", "whir split -- echo from-the-dark; whir bg -- sleep 31; sleep 2")
+    time.sleep(3)
+    check("what a task opens is on screen", lambda: True if any("from-the-dark" in whir("read", p) for p, v in panes().items() if v["kind"] == "terminal" and p not in (inner, *onscreen) and p not in tasks()) else whir("list"))
+    check("  and what it starts is its own", lambda: same(len(tasks()), 2))
+    for pane in [p for p in panes() if p not in onscreen]:
+        whir("close", pane)
+    agent = whir("bg", "--", "printf '\\033]7501;state=blocked:app=sim:msg=TWF5IEk=\\033\\\\'; sleep 60")
+    time.sleep(1.5)
+    check("an agent that asks is waiting", lambda: same((tasks()[agent]["state"], tasks()[agent].get("message")), ("waiting", "May I")))
+    check("  and can be gone to", lambda: same((whir("focus", "waiting"), panes()[agent]["focused"]), (agent, True)))
+    whir("close", agent)
+    many = [whir("bg", "--", "true") for _ in range(13)]
+    time.sleep(3.5)
+    check("old finished ones make way", lambda: same((len(tasks()), set(tasks()) <= set(many)), (10, True)))
+    for pane in tasks():
+        whir("close", pane)
+    check("and nothing is left", lambda: same((tasks(), set(panes())), ({}, set(onscreen))))
+
+
 def documents(site):
     folder = os.path.join(HOME, "docs")
     os.makedirs(os.path.join(folder, "sub"))
@@ -791,6 +862,7 @@ def run(site):
     for each in [p for p in panes() if p != "p1"]:
         whir("close", each)
     updates(site)
+    background(site)
     documents(site)
     projects(site)
     check("the last pane stays", lambda: has(whir("close", "p1", status=1), "quit Whir"))

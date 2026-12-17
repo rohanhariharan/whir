@@ -137,6 +137,16 @@ waiting. An agent that goes from working straight to idle counts as finished.
 Needs you, finished and failed each have a sound, set in Settings (`⌘,`). The
 pane you are typing in stays silent.
 
+## Background tasks
+
+`whir bg -- npm run dev` runs a command out of sight. It belongs to no pane, so
+it outlasts the one it was started from, and can be kept when you quit.
+
+While there are any, the foot of the sidebar has a Background Tasks button. It
+opens upwards to show each one, how long it has run, and how it ended. Press a
+task to open it beside you. Closing that pane puts it back if it is still
+running; the cross in the list stops it. The last ten to finish are kept.
+
 ## Commands
 
 The app's own binary is also the command that controls it. In a pane it is on the
@@ -145,6 +155,7 @@ path as `whir`, and `$WHIR_PANE` is the pane's name.
 ```sh
 whir list
 whir split -- npm test           # prints the new pane's name, e.g. p2
+whir bg -- npm run dev           # the same, out of sight
 whir send p2 "git status" --enter
 whir key p2 ctrl-c
 whir read p2 --lines 200
@@ -329,7 +340,7 @@ it as a binary target.
 ```
 AppDelegate            window, menu
   CommandRunner        answers `whir` commands
-  TabHost              workspaces, sessions, the sidebar
+  TabHost              workspaces, sessions, the sidebar, background tasks
     Session            the split tree; always >= 1 panel
       SplitNodeView    two children + a draggable gutter, ratio-driven
         PanelView      rounded surface, the find bar

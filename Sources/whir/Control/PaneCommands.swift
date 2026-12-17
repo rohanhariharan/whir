@@ -9,6 +9,7 @@ extension CommandRunner {
         case "open": return try await open(&arguments, call)
         case "diff": return try await diff(&arguments, call)
         case "new": return try new(&arguments, call)
+        case "bg": return try background(&arguments, call)
         case "tab", "workspace", "sidebar", "settings": return try window(name, &arguments)
         case "send": return try await send(&arguments, call)
         case "key": return try await key(&arguments, call)
@@ -47,12 +48,16 @@ extension CommandRunner {
         var lines: [String] = []
         var json: [[String: Any]] = []
 
-        for workspace in tabs.workspaces {
-            lines.append("\(workspace.id)  \(workspace.name)")
+        // Tasks come last, in the same shape, so a program reading this finds them.
+        let shelved = tabs.tasks.compactMap(\.shelf)
+        let groups = tabs.workspaces.map { (id: $0.id, name: $0.name, sessions: $0.sessions) }
+            + (shelved.isEmpty ? [] : [(id: "background", name: "", sessions: shelved)])
+        for workspace in groups {
+            lines.append(workspace.name.isEmpty ? workspace.id : "\(workspace.id)  \(workspace.name)")
             var sessions: [[String: Any]] = []
             for session in workspace.sessions {
                 let visible = session === tabs.current
-                lines.append("  \(session.id)\(visible ? "  (on screen)" : "")")
+                if workspace.id != "background" { lines.append("  \(session.id)\(visible ? "  (on screen)" : "")") }
                 var panes: [[String: Any]] = []
                 for panel in session.allPanels() {
                     let (state, message) = state(of: panel)
@@ -65,6 +70,7 @@ extension CommandRunner {
                     if let program = panel.terminal?.session.foregroundProgram() { entry["program"] = program }
                     if let browser = panel.browser { entry["url"] = browser.address }
                     if let reader = panel.reader { entry["file"] = reader.file.path }
+                    if let task = tabs.task(of: panel) { entry["command"] = task.command }
                     panes.append(entry)
 
                     var words = ["    \(panel.id)"]
@@ -119,7 +125,7 @@ extension CommandRunner {
     }
 
     private func split(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
-        var target = try arguments.option("--pane").map(place) ?? here(call)
+        var target = try stage(arguments.option("--pane").map(place) ?? here(call))
         let directory = try directory(&arguments, call) ?? target.panel.content.workingDirectory
         let focus = arguments.flag("--focus")
         let command = arguments.command()
@@ -136,9 +142,61 @@ extension CommandRunner {
         return Reply(text: fresh.id, json: ["pane": fresh.id, "session": target.session.id])
     }
 
+    /// Run something out of sight, or say how everything there is doing.
+    private func background(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
+        var directory = call.request.directory, name: String?, command: (line: String, shown: String)?
+        if let words = arguments.tail, let line = arguments.command() {
+            if let given = try self.directory(&arguments, call) { directory = given }
+            name = try arguments.option("--name").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            command = (line, words.joined(separator: " "))
+            try arguments.finish()
+        } else if let words = arguments.plainWords() {
+            command = (words.map(TerminalView.quoted).joined(separator: " "), words.joined(separator: " "))
+        } else {
+            try arguments.finish("put `--` before the command: whir bg -- npm run dev")
+        }
+
+        guard let command else {
+            let all = tabs.tasks.map { task -> (line: String, json: [String: Any]) in
+                var json: [String: Any] = [
+                    "pane": task.panel.id, "command": task.command, "started": Int(task.started.timeIntervalSince1970),
+                    "directory": task.terminal.workingDirectory ?? "",
+                ]
+                let state: String
+                switch task.state {
+                case .running: (state, json["state"]) = ("running", "running")
+                case .done: (state, json["state"]) = ("finished", "finished")
+                case let .waiting(message): (state, json["state"], json["message"]) = ("waiting: \(message)", "waiting", message)
+                case let .failed(code): (state, json["state"]) = (code.map { "failed: exit code \($0)" } ?? "failed", "failed")
+                }
+                if let name = task.name { json["name"] = name }
+                if let ended = task.ended { json["ended"] = Int(ended.timeIntervalSince1970) }
+                if task.ended != nil, let code = task.terminal.exitCode { json["exitCode"] = Int(code) }
+                return ("\(task.panel.id)  \(state)  \(task.time)  \(task.name.map { "\($0)  " } ?? "")\(task.command)", json)
+            }
+            return Reply(text: all.map(\.line).joined(separator: "\n"), json: all.map(\.json))
+        }
+        guard command.line.contains(where: { !$0.isWhitespace }) else { throw CommandError("say what to run", status: .usage) }
+        let task = tabs.runInBackground(
+            command.line, command: Self.oneLine(command.shown), name: name.map(Self.oneLine).flatMap { $0.isEmpty ? nil : $0 }, directory: directory
+        )
+        return Reply(text: task.panel.id, json: ["pane": task.panel.id])
+    }
+
+    /// For a row in the sidebar, where a name must not act up.
+    private static func oneLine(_ text: String) -> String {
+        let plain = text.unicodeScalars.map { scalar -> Character in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: return " "
+            default: return Character(scalar)
+            }
+        }
+        return String(String(plain).split(separator: " ").joined(separator: " ").prefix(300))
+    }
+
     /// Show a document to the person. The caller can read the file itself.
     private func open(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
-        var target = try arguments.option("--pane").map(place) ?? here(call)
+        var target = try stage(arguments.option("--pane").map(place) ?? here(call))
         let focus = arguments.flag("--focus")
         let side: SplitNodeView.Axis? = arguments.flag("--down") ? .vertical : arguments.flag("--right") ? .horizontal : nil
         let name = try arguments.next("file")
@@ -178,7 +236,7 @@ extension CommandRunner {
 
     /// Show the person what has changed. The caller can ask git.
     private func diff(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
-        let target = try arguments.option("--pane").map(place) ?? here(call)
+        let target = try stage(arguments.option("--pane").map(place) ?? here(call))
         let focus = arguments.flag("--focus")
         let side: SplitNodeView.Axis? = arguments.flag("--down") ? .vertical : arguments.flag("--right") ? .horizontal : nil
         let base = arguments.next()
@@ -199,7 +257,7 @@ extension CommandRunner {
     }
 
     private func new(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
-        let here = try here(call)
+        let here = try stage(here(call))
         let directory = try directory(&arguments, call) ?? here.panel.content.workingDirectory
         let focus = arguments.flag("--focus")
         let command = arguments.command()
@@ -432,6 +490,10 @@ extension CommandRunner {
         try arguments.finish()
         // By hand this closes the window. As a side effect of tidying up, that
         // would take every other agent's work with it.
+        if let task = tabs.task(of: place.panel) {
+            tabs.end(task)
+            return Reply()
+        }
         guard tabs.workspaces.flatMap(\.sessions).flatMap({ $0.allPanels() }).count > 1 else {
             throw CommandError("\(place.panel.id) is the last pane, and closing it would quit Whir")
         }

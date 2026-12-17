@@ -1,6 +1,6 @@
 ---
 name: whir
-description: Control the Whir terminal you are running in. Use it to run commands or other agents in panes beside you, read what they print, wait for them to finish, show the person a Markdown file as a formatted page, and open and drive web pages in a browser pane. Available when the WHIR_PANE environment variable is set.
+description: Control the Whir terminal you are running in. Use it to run commands or other agents in panes beside you, read what they print, wait for them to finish, keep servers and long jobs running in the background, show the person a Markdown file as a formatted page, and open and drive web pages in a browser pane. Available when the WHIR_PANE environment variable is set.
 ---
 
 # Working in Whir
@@ -47,6 +47,25 @@ whir wait p2 --text "Listening on"       # already on screen counts too
 whir wait p2 --quiet 5                   # no output for five seconds
 whir wait p2 --exit                      # until the pane is closed
 ```
+
+## Running something in the background
+
+Start servers, watchers, long builds and anything else that should outlast you
+with `whir bg`, not with `&` or `nohup`. It keeps going when you finish, when your
+pane closes, and, if the person chooses, when they quit Whir. They can see it
+under Background Tasks in the sidebar, open it, and stop it.
+
+```sh
+server=$(whir bg --name "dev server" -- npm run dev)   # prints a pane, e.g. p4
+whir wait $server --text "ready"         # every pane command works on it
+whir read $server --lines 50
+whir bg                                  # all of them, and how each is doing
+whir close $server                       # stop it
+```
+
+It starts in the folder you are in. Run `whir bg` first, so you don't start a
+server that is already running, and close the ones you started once nobody needs
+them. Only the last ten that finished are kept.
 
 ## Handing work to another agent
 

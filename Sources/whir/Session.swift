@@ -14,6 +14,9 @@ final class Session: NSView {
     /// An agent in one of the panels changed state.
     var onActivity: ((TerminalView, _ old: AgentActivity?, _ new: AgentActivity?) -> Void)?
 
+    /// Asked when a panel closes: true if it goes somewhere else instead.
+    var putsAway: ((PanelView) -> Bool)?
+
     /// A panel wants to be in a session of its own.
     var onDetach: ((PanelView) -> Void)?
 
@@ -313,10 +316,11 @@ final class Session: NSView {
     /// whatever you are typing somewhere else.
     @discardableResult
     func split(
-        _ target: PanelView? = nil, axis: SplitNodeView.Axis, content: PaneContent? = nil, focus takesFocus: Bool = true
+        _ target: PanelView? = nil, axis: SplitNodeView.Axis, content: PaneContent? = nil, placing panel: PanelView? = nil,
+        focus takesFocus: Bool = true
     ) -> PanelView? {
         guard let target = target ?? focused else { return nil }
-        let fresh = PanelView(content ?? TerminalView(directory: target.content.workingDirectory))
+        let fresh = panel ?? PanelView(content ?? TerminalView(directory: target.content.workingDirectory))
         zoomed = nil
         adopt(fresh)
 
@@ -393,6 +397,7 @@ final class Session: NSView {
             return
         }
         remove(target)
+        if putsAway?(target) == true { return }
         target.content.shutDown()
         target.content.removeFromSuperview()
     }
@@ -438,7 +443,7 @@ final class Session: NSView {
 
     /// Let go of every session in this tree.
     func tearDown() {
-        for panel in allPanels() {
+        for panel in allPanels() where putsAway?(panel) != true {
             panel.content.shutDown()
         }
     }

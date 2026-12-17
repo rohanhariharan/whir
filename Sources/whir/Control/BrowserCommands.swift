@@ -124,7 +124,7 @@ extension CommandRunner {
             guard let browser = try place(id).panel.browser else { throw CommandError("\(id) is a \(try place(id).panel.kind), not a browser") }
             return (id, browser)
         }
-        let nearby = try here(call).session.allPanels().filter { $0.browser != nil }
+        let nearby = try stage(here(call)).session.allPanels().filter { $0.browser != nil }
         guard let only = nearby.first, let browser = only.browser else {
             throw CommandError("no browser is open here; start one with `whir browser open`")
         }
@@ -145,7 +145,7 @@ extension CommandRunner {
     }
 
     private func open(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
-        var target = try arguments.option("--pane").map(place) ?? here(call)
+        var target = try stage(arguments.option("--pane").map(place) ?? here(call))
         let focus = arguments.flag("--focus")
         let wantsSnapshot = arguments.flag("--snapshot")
         let side: SplitNodeView.Axis? = arguments.flag("--down") ? .vertical : arguments.flag("--right") ? .horizontal : nil

@@ -6,7 +6,10 @@ enum Client {
         var words = words
         // Everything after `--` belongs to someone else's command.
         let end = words.firstIndex(of: "--") ?? words.count
-        let json = words[..<end].firstIndex(of: "--json").map { words.remove(at: $0) } != nil
+        var json = words[..<end].firstIndex(of: "--json")
+        // Further along it belongs to the command being run.
+        if words.first == "bg", end == words.count, json != 1 { json = nil }
+        json.map { _ = words.remove(at: $0) }
 
         switch words.first {
         case "help", "--help", "-h":
@@ -42,10 +45,10 @@ enum Client {
         else { return fail("Whir closed before answering", 1) }
 
         if let error = response.error {
-            if json, let data = try? JSONEncoder().encode(["error": error]) { print(String(decoding: data, as: UTF8.self)) }
+            if json != nil, let data = try? JSONEncoder().encode(["error": error]) { print(String(decoding: data, as: UTF8.self)) }
             return fail(error, response.status)
         }
-        let text = json ? response.json ?? "{}" : response.text
+        let text = json != nil ? response.json ?? "{}" : response.text
         if !text.isEmpty { print(text) }
         if let note = response.note { FileHandle.standardError.write(Data("whir: \(note)\n".utf8)) }
         return response.status
@@ -97,6 +100,9 @@ enum Client {
             --right|--down  --pane p1  --focus
       new [-- command]                      open a session in the background
             --workspace name  --new-workspace name  --cwd folder  --focus
+      bg -- command                         run it out of sight; prints its pane
+            --name words  --cwd folder
+      bg                                    what is running there, and how the rest ended
       send <pane> <text|-> [--enter]        type text; - reads it from a pipe
       key <pane> <key>...                   enter, up, escape, ctrl-c, shift-tab, f5 ...
       read <pane> [--lines n | --all]       the screen, or further back

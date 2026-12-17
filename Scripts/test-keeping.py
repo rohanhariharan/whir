@@ -243,6 +243,29 @@ sys.stdout.write("\\x1b[<u\\x1b[?1002l\\x1b[?1006l\\x1b[?2004l\\x1b[?1049l"); sy
     whir("close", fresh)
     check("closing a pane ends its keeper", lambda: until(lambda: same(keepers(), pids)))
 
+    # Tasks out of sight.
+    beat = script("beat.sh", "i=0; while :; do i=$((i+1)); echo beat $i; sleep 0.2; done\n")
+    tasks = lambda: {t["pane"]: t for t in json.loads(whir("bg", "--json"))}  # noqa: E731
+    quiet, shown = whir("bg", "--name", "heart", "--", f"sh {beat}"), whir("bg", "--", "sleep 300")
+    brief = whir("bg", "--", "sleep 2; exit_with() { return $1; }; exit_with 4")
+    whir("focus", shown)
+    time.sleep(1.2)
+    was = tasks()
+    crash()
+    time.sleep(2.5)
+    launch()
+    now = tasks()
+    check("tasks are still in the background", lambda: same([(p, t["command"], t.get("name"), t["started"]) for p, t in now.items()], [(p, t["command"], t.get("name"), t["started"]) for p, t in was.items()]))
+
+    def beats():
+        return [int(line.split()[1]) for line in whir("read", quiet, "--lines", "500").split("\n") if line.startswith("beat ") and line[5:].isdigit()]
+
+    check("  having missed nothing", lambda: True if len(beats()) > 10 and beats()[:10] == list(range(1, 11)) else beats())
+    check("  the one on screen is on screen", lambda: same([shown in whir("list").split("background")[i] for i in (0, 1)], [True, False]))
+    check("  and one that ended meanwhile says how, and when", lambda: until(lambda: same((tasks()[brief]["state"], tasks()[brief].get("exitCode"), tasks()[brief]["ended"] - tasks()[brief]["started"] in (2, 3)), ("failed", 4, True))))
+    for pane in (quiet, shown, brief):
+        whir("close", pane)
+
     # While nobody is looking.
     ask = script("ask.py", """
 import sys, termios, time, tty, select
@@ -342,7 +365,17 @@ print("2mgreen\\x1b[0m done", flush=True)
     check("  leaving nothing to go back to", lambda: same((os.listdir(SHELLS), os.path.exists(LAYOUT)), ([], False)))
     launch()
     check("so the next start is a fresh one", lambda: same(panes(), ["p1"]))
+
+    # With only a task left there is still something to come back to.
+    task = whir("bg", "--", "sleep 555")
+    time.sleep(1)
+    whir("quit", "decide-keep")
     whir("send", "p1", "exit", "--enter")
+    check("a task outlives the last pane", lambda: until(lambda: same((app.poll() is not None, len(keepers())), (True, 1))))
+    launch()
+    check("  and comes back beside a new one", lambda: same((len(panes()), list(tasks())), (2, [task])))
+    whir("close", task)
+    whir("send", panes()[0], "exit", "--enter")
     check("the last shell's exit ends it all", lambda: until(lambda: True if app.poll() is not None and not keepers() else "still running"))
 
 

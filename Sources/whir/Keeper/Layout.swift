@@ -38,8 +38,20 @@ struct Layout: Codable, Equatable {
         var sessions: [Group]
     }
 
+    /// A command in the background. It has a node of its own unless it is open
+    /// among the workspaces.
+    struct Task: Codable, Equatable {
+        var pane: String
+        var node: Node?
+        var command: String
+        var name: String?
+        var started: Double
+        var ended: Double?
+    }
+
     var workspaces: [Place]
     var active: Int
+    var tasks: [Task]?
     var window: [Double]?
 
     // MARK: - On disk
@@ -90,6 +102,13 @@ struct Layout: Codable, Equatable {
         }
         let here = workspaces[safe: active]?.name
         kept.active = kept.workspaces.firstIndex { $0.name == here } ?? 0
+
+        kept.tasks = tasks?.compactMap { task in
+            guard let node = task.node else { return ids.contains(task.pane) ? task : nil }
+            var task = task
+            task.node = trim(node)
+            return task.node?.pane?.id == task.pane ? task : nil
+        }
 
         let strays = running.filter(missing.contains)
         if !strays.isEmpty {

@@ -22,10 +22,12 @@ final class Workspace {
 
 /// The window: a rail on the left, the active session's panes on the right.
 final class TabHost: NSView {
-    private let content = NSView()
+    let content = NSView()
     private let sidebar = SidebarView()
     private(set) var workspaces: [Workspace] = []
     private(set) var activeWorkspace = 0
+    /// Commands running out of sight: see BackgroundTasks.
+    var tasks: [BackgroundTask] = []
     private var sidebarVisible = true
     /// 1 with the rail open, 0 with it closed, and in between on the way.
     private var railProgress: CGFloat = 1
@@ -81,6 +83,14 @@ final class TabHost: NSView {
         }
 
         sidebar.onOpenProject = { [weak self] in self?.openProject() }
+        sidebar.onOpenTask = { [weak self] id in
+            guard let self, let task = self.tasks.first(where: { $0.panel.id == id }) else { return }
+            self.open(task)
+        }
+        sidebar.onEndTask = { [weak self] id in
+            guard let self, let task = self.tasks.first(where: { $0.panel.id == id }) else { return }
+            self.end(task)
+        }
 
         loadBookmarks()
         sidebar.bookmarks = bookmarks
@@ -100,6 +110,7 @@ final class TabHost: NSView {
         }
 
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.updateTasks()
             self?.refresh()
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -147,6 +158,7 @@ final class TabHost: NSView {
                 session.frame = content.bounds
             }
         }
+        for task in tasks { task.shelf?.frame = content.bounds }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -186,7 +198,8 @@ final class TabHost: NSView {
         return session
     }
 
-    private func adopt(_ session: Session) {
+    func adopt(_ session: Session) {
+        session.putsAway = { [weak self] in self?.putAway($0) ?? false }
         session.onDetach = { [weak self, weak session] in
             if let session { self?.detach($0, from: session) }
         }
@@ -205,7 +218,8 @@ final class TabHost: NSView {
 
     private func goBack(to before: Layout) {
         // Every old name is taken before anything new can be given one.
-        for group in before.workspaces.flatMap(\.sessions) { group.root.names.forEach { ShortID.take($0, "p") } }
+        let nodes = before.workspaces.flatMap(\.sessions).map(\.root) + (before.tasks ?? []).compactMap(\.node)
+        for name in nodes.flatMap(\.names) { ShortID.take(name, "p") }
         // Shells want their size once, and they want the right one.
         layoutSubtreeIfNeeded()
         workspaces = before.workspaces.map { place in
@@ -216,6 +230,18 @@ final class TabHost: NSView {
             return workspace
         }
         activeWorkspace = before.active
+        for saved in before.tasks ?? [] {
+            let started = Date(timeIntervalSince1970: saved.started), ended = saved.ended.map(Date.init(timeIntervalSince1970:))
+            let open = workspaces.flatMap(\.sessions).flatMap { $0.allPanels() }.first { $0.id == saved.pane }
+            guard let panel = open ?? saved.node?.build() as? PanelView, panel.terminal != nil else { continue }
+            let task = BackgroundTask(panel: panel, command: saved.command, name: saved.name, started: started, ended: ended)
+            tasks.append(task)
+            if open == nil { shelve(task) }
+        }
+        if workspaces.isEmpty {
+            workspaces = [Workspace(name: "whir")]
+            addSession()
+        }
         for session in workspaces.flatMap(\.sessions) {
             adopt(session)
             session.layoutSubtreeIfNeeded()
@@ -237,14 +263,24 @@ final class TabHost: NSView {
                     selected: groups.prefix(workspace.selected).compactMap { $0 }.count, sessions: groups.compactMap { $0 }
                 )
             },
-            active: activeWorkspace, window: [frame.minX, frame.minY, frame.width, frame.height].map(Double.init)
+            active: activeWorkspace,
+            tasks: tasks.compactMap { task in
+                let node = Layout.Node(task.panel)
+                return node == nil ? nil : Layout.Task(
+                    pane: task.panel.id, node: task.shelf == nil ? nil : node, command: task.command, name: task.name,
+                    started: task.started.timeIntervalSince1970, ended: task.ended?.timeIntervalSince1970
+                )
+            },
+            window: [frame.minX, frame.minY, frame.width, frame.height].map(Double.init)
         )
         guard now != saved else { return }
         saved = now
         now.save()
     }
 
-    var terminals: [TerminalView] { workspaces.flatMap(\.sessions).flatMap { $0.allPanels() }.compactMap(\.terminal) }
+    var terminals: [TerminalView] {
+        (workspaces.flatMap(\.sessions) + tasks.compactMap(\.shelf)).flatMap { $0.allPanels() }.compactMap(\.terminal)
+    }
 
     /// Programs somebody might miss, each once, in the order they are seen.
     var runningPrograms: [String] {
@@ -259,7 +295,10 @@ final class TabHost: NSView {
 
     func endEverything() {
         refreshTimer?.invalidate()
-        for session in workspaces.flatMap(\.sessions) { session.tearDown() }
+        let all = workspaces.flatMap(\.sessions) + tasks.compactMap(\.shelf)
+        // Nothing is put away now.
+        tasks = []
+        for session in all { session.tearDown() }
     }
 
     /// Give a panel a session of its own, and go there.
@@ -299,12 +338,16 @@ final class TabHost: NSView {
         for session in workspaces.flatMap(\.sessions) {
             if let panel = session.allPanels().first(where: { $0.id == id }) { return (session, panel) }
         }
+        for task in tasks where task.panel.id == id { if let shelf = task.shelf { return (shelf, task.panel) } }
         return nil
     }
 
     /// Bring a panel on screen and give it the keyboard.
     func reveal(_ panel: PanelView, in session: Session) {
-        guard let place = place(of: session) else { return }
+        guard let place = place(of: session) else {
+            if let task = task(of: panel) { open(task) }
+            return
+        }
         session.focus(panel)
         select(workspace: place.workspace, session: place.session)
     }
@@ -313,7 +356,7 @@ final class TabHost: NSView {
     /// is waiting, going around.
     @discardableResult
     func revealWaiting() -> PanelView? {
-        let all = workspaces.flatMap(\.sessions).flatMap { session in session.allPanels().map { (session, $0) } }
+        let all = (workspaces.flatMap(\.sessions) + tasks.compactMap(\.shelf)).flatMap { session in session.allPanels().map { (session, $0) } }
         let here = all.firstIndex { $0.1 === current?.focused } ?? 0
         for step in 1...max(1, all.count) {
             let (session, panel) = all[(here + step) % all.count]
@@ -423,6 +466,13 @@ final class TabHost: NSView {
 
         if workspace.sessions.isEmpty {
             if workspaces.count == 1 {
+                if tasks.contains(where: { $0.ended == nil }) {
+                    // Something goes on out of sight, so this asks about it. If
+                    // it comes back, the answer was to stay.
+                    NSApp.terminate(nil)
+                    addSession()
+                    return
+                }
                 window?.close()
                 return
             }
@@ -470,7 +520,7 @@ final class TabHost: NSView {
 
     // MARK: - Rail contents
 
-    private func refresh() {
+    func refresh() {
         sidebar.workspaces = workspaces.map { workspace in
             WorkspaceInfo(
                 name: workspace.name,
@@ -492,10 +542,12 @@ final class TabHost: NSView {
             )
         }
         sidebar.activeWorkspace = activeWorkspace
+        sidebar.tasks = tasks.map { TaskInfo(id: $0.panel.id, title: $0.title, command: $0.command, time: $0.time, state: $0.state) }
         sidebar.newVersion = MainActor.assumeIsolated { Updates.shared.available }
 
         // With the rail closed nothing else on screen says an agent is stuck.
-        let waiting = workspaces.contains { $0.sessions.contains { $0 !== current && $0.activity?.state == .blocked } }
+        let others = workspaces.flatMap(\.sessions).filter { $0 !== current } + tasks.compactMap(\.shelf)
+        let waiting = others.contains { $0.activity?.state == .blocked }
         railToggle.highlighted = !sidebarVisible && waiting
 
         for panel in current?.allPanels() ?? [] { panel.refreshHeading() }

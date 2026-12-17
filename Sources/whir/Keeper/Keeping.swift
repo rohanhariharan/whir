@@ -87,6 +87,8 @@ struct KeeperState: Codable {
     var isFresh: Bool
     var title: String?
     var exitCode: Int32?
+    /// When the last command ended, in seconds since 1970.
+    var commandEnded: Double?
     var records: AgentRecords
 }
 

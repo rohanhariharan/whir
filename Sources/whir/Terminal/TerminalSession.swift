@@ -14,6 +14,8 @@ final class TerminalSession {
     private let writes = DispatchQueue(label: "dev.ptype.whir.pty.write")
     private var fd: Int32 = -1
     private var running = false
+    /// The shell was here and has gone.
+    private(set) var isOver = false
     private var size = Resize(cols: 80, rows: 24, cellWidth: 0, cellHeight: 0)
 
     // All called on the main queue.
@@ -224,6 +226,7 @@ final class TerminalSession {
 
     private func disconnect() {
         running = false
+        isOver = true
         guard fd >= 0 else { return }
         let fd = fd
         self.fd = -1

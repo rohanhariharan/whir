@@ -81,6 +81,17 @@ struct Arguments {
         return all.isEmpty ? nil : all.joined(separator: " ")
     }
 
+    /// What is left, if none of it could be taken for an option of ours.
+    mutating func plainWords() -> [String]? {
+        guard tail == nil, !words.isEmpty, !words.contains(where: { $0.hasPrefix("-") }) else { return nil }
+        defer { words = [] }
+        return words
+    }
+
+    func finish(_ advice: String) throws {
+        if !words.isEmpty || tail != nil { throw CommandError(advice, status: .usage) }
+    }
+
     func finish() throws {
         if let stray = words.first { throw Self.unknown(stray) }
         if let stray = tail?.first { throw Self.unknown(stray) }

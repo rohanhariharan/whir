@@ -49,6 +49,7 @@ final class TerminalView: NSView, PaneContent {
     var lastOutput = Date()
     /// How the last command ended, if the shell says. Nil once another is sent.
     var exitCode: Int32?
+    var commandEnded: Date?
 
     private var started = false
     private(set) var cellW: CGFloat = 8
@@ -129,6 +130,7 @@ final class TerminalView: NSView, PaneContent {
             guard let self, !state.isFresh else { return }
             self.records = state.records
             self.exitCode = state.exitCode
+            self.commandEnded = state.commandEnded.map(Date.init(timeIntervalSince1970:))
             self.given = state.title.map { ($0, Date()) }
             self.isReady = true
             let waiting = self.pending
@@ -188,7 +190,10 @@ final class TerminalView: NSView, PaneContent {
         ghostty?.onAgentReport = { [weak self] report in self?.updateRecords { $0.apply(report) } }
         ghostty?.onPrompt = { [weak self] in self?.updateRecords { $0.programEnded() } }
         ghostty?.onTitle = { [weak self] title in self?.given = (title, Date()) }
-        ghostty?.onCommandEnd = { [weak self] code in self?.exitCode = code }
+        ghostty?.onCommandEnd = { [weak self] code in
+            self?.exitCode = code
+            self?.commandEnded = Date()
+        }
         requestRender()
     }
 

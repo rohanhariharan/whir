@@ -40,6 +40,7 @@ final class Keeper {
     private var screen: GhosttyVT?
     private var title: String?
     private var exitCode: Int32?
+    private var commandEnded: Double?
     private var records = AgentRecords()
 
     /// With this much for the window still to take, the program waits.
@@ -158,7 +159,8 @@ final class Keeper {
         // Most shells never announce their prompt.
         if Processes.foreground(of: pid) == nil { records.programEnded() }
         connection.queue(Frame.make(.state, json: KeeperState(
-            pid: pid, shellName: shellName, isFresh: isFresh, title: title, exitCode: exitCode, records: records
+            pid: pid, shellName: shellName, isFresh: isFresh, title: title,
+            exitCode: exitCode, commandEnded: commandEnded, records: records
         )))
         if !isFresh {
             if hello.screenFormat == Keeping.screenFormat, let saved = screen?.save() {
@@ -200,7 +202,10 @@ final class Keeper {
         made?.onAgentReport = { [weak self] in self?.records.apply($0) }
         made?.onPrompt = { [weak self] in self?.records.programEnded() }
         made?.onTitle = { [weak self] in self?.title = $0 }
-        made?.onCommandEnd = { [weak self] in self?.exitCode = $0 }
+        made?.onCommandEnd = { [weak self] in
+            self?.exitCode = $0
+            self?.commandEnded = Date().timeIntervalSince1970
+        }
         screen = made
 
         var window = winsize(

@@ -82,6 +82,14 @@ final class CommandRunner {
         return (session, panel)
     }
 
+    /// Where something new can be seen. A task in the background is nowhere, so
+    /// for one it is whatever is on screen.
+    func stage(_ place: Place) throws -> Place {
+        guard tabs.place(of: place.session) == nil else { return place }
+        guard let session = tabs.current, let panel = session.focused else { throw CommandError("no pane is open") }
+        return (session, panel)
+    }
+
     func terminal(_ id: String) throws -> TerminalView {
         guard let terminal = try place(id).panel.terminal else {
             let kind = try place(id).panel.kind

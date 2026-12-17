@@ -172,9 +172,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             project.choose(tab)
             return ""
         case "quit" where ProcessInfo.processInfo.environment["WHIR_BACKGROUND"] != nil:
-            keepsTerminals = words.last == "keep"
+            keepsTerminals = words.last?.hasSuffix("keep")
+            if words.last == "decide-keep" { return "" }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { NSApp.terminate(nil) }
             return tabs.runningPrograms.joined(separator: " ")
+        case "develop-close":
+            tabs.current?.close()
+            return ""
         case "updates":
             let updates = Updates.shared
             switch words.dropFirst().first {

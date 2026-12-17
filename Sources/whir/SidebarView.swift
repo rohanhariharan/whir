@@ -66,6 +66,8 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     var onNewSession: (() -> Void)?
     var onOpenProject: (() -> Void)?
     var onNewWorkspace: (() -> Void)?
+    var onOpenTask: ((String) -> Void)?
+    var onEndTask: ((String) -> Void)?
     var onRename: ((Int, String) -> Void)?
     var onColor: ((Int, Int) -> Void)?
     var onHeaderClick: ((Int) -> Void)?
@@ -91,6 +93,11 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     private let newWorkspace = ChromeButton(symbol: "folder.badge.plus", label: "New workspace (⇧⌘N)")
 
     private let openProject = ChromeButton(symbol: "arrow.triangle.branch", label: "Changes, files and history (⌥⌘G)")
+    let background = BackgroundTasksView()
+    var tasks: [TaskInfo] {
+        get { background.tasks }
+        set { background.tasks = newValue }
+    }
     private let update = FooterButton()
     private let footerHeight: CGFloat = 42
     /// A newer Whir there is to get.
@@ -134,6 +141,13 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         update.isHidden = true
         update.onClick = { MainActor.assumeIsolated { Updates.shared.openPage() } }
         addSubview(update)
+        background.onOpen = { [weak self] in self?.onOpenTask?($0) }
+        background.onEnd = { [weak self] in self?.onEndTask?($0) }
+        background.onResize = { [weak self] in
+            self?.needsLayout = true
+            self?.needsDisplay = true
+        }
+        addSubview(background)
         addSubview(newSession)
         addSubview(newWorkspace)
     }
@@ -155,6 +169,10 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         newSession.frame = NSRect(x: newWorkspace.frame.minX - size - 2, y: y, width: size, height: size)
         openProject.frame = NSRect(x: inset, y: bounds.height - (footerHeight + size) / 2, width: size, height: size)
         update.frame = NSRect(x: bounds.width - inset - update.width, y: openProject.frame.minY, width: update.width, height: size)
+        // Open, it lies over the sessions, up to about half way.
+        background.room = ((bounds.height - Chrome.barHeight) * 0.55).rounded()
+        let reach = background.reach
+        background.frame = NSRect(x: inset, y: bounds.height - footerHeight - reach, width: bounds.width - inset * 2, height: reach)
         arrange()
     }
 
@@ -241,11 +259,11 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         let theme = Theme.current
         var stale = dots
         for (target, rect) in targets where activity(for: target)?.state == .working {
-            guard rect.minY >= viewport.minY - 4 else { continue }
+            guard rect.minY >= viewport.minY - 4, rect.maxY <= viewport.maxY + 4 else { continue }
             let view = stale.removeValue(forKey: target) ?? {
                 let fresh = WorkingDots(frame: .zero)
                 dots[target] = fresh
-                addSubview(fresh)
+                addSubview(fresh, positioned: .below, relativeTo: background)
                 return fresh
             }()
             let mark = markRect(for: target, in: rect)
@@ -285,7 +303,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     private var viewport: NSRect {
         NSRect(
             x: 0, y: Chrome.barHeight,
-            width: bounds.width, height: max(0, bounds.height - Chrome.barHeight - footerHeight)
+            width: bounds.width, height: max(0, bounds.height - Chrome.barHeight - footerHeight - background.restingHeight)
         )
     }
 
