@@ -146,6 +146,9 @@ extension Layout.Node {
                 pane.kind = .project
                 pane.folder = project.folder
                 pane.base = project.base
+            } else {
+                // The welcome is for starting out, not for coming back to.
+                return nil
             }
             self.pane = pane
             return

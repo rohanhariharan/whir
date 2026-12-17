@@ -81,6 +81,8 @@ extension CommandRunner {
                         words += ["project", ((project.repository?.root ?? project.folder) as NSString).abbreviatingWithTildeInPath]
                     } else if let reader = panel.reader {
                         words += ["document", (reader.file.path as NSString).abbreviatingWithTildeInPath]
+                    } else if panel.welcome != nil {
+                        words.append("welcome")
                     } else {
                         words.append(entry["program"] as? String ?? panel.terminal?.session.shellName ?? "shell")
                         words.append((directory as NSString).abbreviatingWithTildeInPath)
@@ -355,6 +357,7 @@ extension CommandRunner {
         let all = arguments.flag("--all")
         try arguments.finish()
         if let reader = panel.reader { throw CommandError("\(id) is a document; read the file itself: \(reader.file.path)") }
+        if panel.welcome != nil { throw CommandError("\(id) is Whir's welcome page; there is nothing to read") }
         if panel.project != nil { throw CommandError("\(id) is a project; use git itself to see what it shows") }
         guard let terminal = panel.terminal else {
             throw CommandError("\(id) is a browser; use `whir browser snapshot \(id)` or `whir browser text \(id)`")
@@ -386,7 +389,7 @@ extension CommandRunner {
             throw CommandError("wait for one thing at a time: --text, --quiet or --exit", status: .usage)
         }
         let panel = try place(id).panel
-        guard panel.reader == nil && panel.project == nil || exit else {
+        guard panel.reader == nil && panel.project == nil && panel.welcome == nil || exit else {
             throw CommandError("\(id) is a \(panel.kind); there is nothing to wait for")
         }
         guard panel.browser == nil || exit else {

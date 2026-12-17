@@ -42,6 +42,9 @@ final class TerminalSession {
         return String(cString: shell)
     }()
 
+    /// The shell panes run.
+    static var shell: String { ProcessInfo.processInfo.environment["SHELL"] ?? loginShell }
+
     /// This program, found by asking the system: the app may have been moved or
     /// renamed since it was opened.
     private static var executable: String? {
@@ -73,7 +76,7 @@ final class TerminalSession {
             environment["LANG"] = Self.language
         }
 
-        let shell = environment["SHELL"] ?? Self.loginShell
+        let shell = Self.shell
         let home = environment["HOME"] ?? NSHomeDirectory()
         environment["PWD"] = nil
         // Ours goes last on the path, so it never hides anything of yours.

@@ -73,6 +73,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     var onHeaderClick: ((Int) -> Void)?
     var onAddBookmark: ((String) -> Void)?
     var onRunBookmark: ((Int) -> Void)?
+    var onRemoveBookmark: ((Int) -> Void)?
     /// An inline field closed and the keyboard is free again.
     var onEndEditing: (() -> Void)?
 
@@ -523,9 +524,23 @@ final class SidebarView: NSView, NSTextFieldDelegate {
 
     override func rightMouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        guard case let .workspace(index) = target(at: point), workspaces.indices.contains(index) else { return }
-        showMenu(for: index, at: point)
+        switch target(at: point) {
+        case let .workspace(index) where workspaces.indices.contains(index): showMenu(for: index, at: point)
+        case let .bookmark(index): bookmarkMenu(for: index).popUp(positioning: nil, at: point, in: self)
+        default: break
+        }
     }
+
+    func bookmarkMenu(for index: Int) -> NSMenu {
+        let menu = NSMenu()
+        let remove = NSMenuItem(title: "Remove", action: #selector(removeFromMenu(_:)), keyEquivalent: "")
+        remove.target = self
+        remove.tag = index
+        menu.addItem(remove)
+        return menu
+    }
+
+    @objc private func removeFromMenu(_ sender: NSMenuItem) { onRemoveBookmark?(sender.tag) }
 
     // MARK: - Workspace menu
 

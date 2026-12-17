@@ -50,6 +50,22 @@ notarize the result.
 
 `swift run` and the app keep separate settings and browser sign-ins.
 
+## First launch
+
+The first pane is a welcome instead of a terminal. It lists the coding agents it
+knows, finds the ones on your Mac by asking your shell for its `PATH`, greys out
+the rest until you install them, and sets each one up by opening it
+and putting a request in its prompt: add a note about `whir guide` to the file it
+reads before every conversation, such as `~/.claude/CLAUDE.md`. Whir never sends
+the request. You read it and press Return. Agents that ask something first, such
+as whether you trust the folder, get it once you have answered. The tick appears
+when the file mentions Whir.
+
+Then it offers to save commands to the sidebar. Right-click one there to remove
+it. Help → Welcome to Whir brings the page back.
+
+`Welcome/CodingAgent.swift` lists the agents and their files.
+
 ## Panels
 
 A window is never a bare terminal. The workspace always holds at least one
@@ -287,6 +303,7 @@ its own terminal with it. Only you can connect to them.
 | `WHIR_RUN="ls -la"` | type a command into the shell 0.7s after launch |
 | `WHIR_SHOT=/tmp/x.png` | screenshot the window after 2s and quit |
 | `WHIR_BACKGROUND=1` | start behind other windows, for tests |
+| `WHIR_WELCOME=1` | with that, start with the welcome |
 | `WHIR_KEEP=1` | with that, let terminals outlive the copy |
 | `WHIR_SOCKET=/tmp/x.sock` | listen, speak and keep terminals somewhere else |
 
@@ -368,3 +385,8 @@ number, and `Layout` is the same tree, written down to come back to.
 
 MIT. Ghostty, Fira Code and the other parts Whir includes keep their own
 licences, in `App/Licenses`.
+
+The agent logos in `Sources/whir/Resources/agent-*.svg` belong to their owners
+and are there to tell the agents apart. All but Droid's, which is from
+factory.ai, are adapted from [Lobe Icons](https://github.com/lobehub/lobe-icons),
+MIT, Copyright (c) 2023 LobeHub.

@@ -126,8 +126,29 @@ def main():
     finally:
         app.terminate()
         app.wait(5)
+    welcome(env)
     print(f"{failures} failed" if failures else "all passed")
     return 1 if failures else 0
+
+
+def welcome(env):
+    """The page a new copy starts with, and what commands make of it."""
+    while os.path.exists(SOCKET):
+        os.unlink(SOCKET)
+    app = subprocess.Popen([WHIR], env={**env, "WHIR_WELCOME": "1"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        wait_until(lambda: os.path.exists(SOCKET) and subprocess.run([WHIR, "list"], env=env, capture_output=True).returncode == 0, 10)
+        check("a new copy starts with the welcome", lambda: same([(p["id"], p["kind"], p["state"]) for p in panes().values()], [("p1", "welcome", "idle")]))
+        check("list says so", lambda: has(whir("list"), "p1  welcome"))
+        check("it can't be read", lambda: has(whir("read", "p1", status=1), "nothing to read"))
+        check("nor typed in", lambda: has(whir("send", "p1", "x", status=1), "can't be typed in"))
+        check("nor waited for", lambda: has(whir("wait", "p1", status=1), "nothing to wait for"))
+        check("a pane opens beside it", lambda: same(whir("split", "--", "echo", "hi"), "p2"))
+        check("and the next one leaves it its space", lambda: same((whir("split", pane="p1"), [l.split("(")[1].split(",")[0] for l in whir("frames").splitlines() if l.startswith("panel=")][0]), ("p3", "220.0")))
+        check("it can be closed", lambda: same((whir("close", "p1"), sorted(panes())), ("", ["p2", "p3"])))
+    finally:
+        app.terminate()
+        app.wait(5)
 
 
 DOCUMENT = """---

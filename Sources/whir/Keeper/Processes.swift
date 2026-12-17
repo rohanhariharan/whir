@@ -5,7 +5,9 @@ enum Processes {
     static func name(of pid: pid_t) -> String? {
         var buffer = [CChar](repeating: 0, count: 256)
         guard pid > 0, proc_name(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
-        let name = String(cString: buffer)
+        var name = String(cString: buffer)
+        // Claude Code's own file is called claude.exe, on a Mac too.
+        if name.hasSuffix(".exe") { name.removeLast(4) }
         return name.isEmpty ? nil : name
     }
 

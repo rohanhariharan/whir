@@ -20,6 +20,26 @@ enum Preferences {
         set { defaults.set(newValue, forKey: controlKey) }
     }
 
+    private static let welcomedKey = "whir.welcomed"
+
+    /// The welcome has been gone through or skipped.
+    static var isWelcomed: Bool {
+        get { defaults.bool(forKey: welcomedKey) }
+        set { defaults.set(newValue, forKey: welcomedKey) }
+    }
+
+    /// Whether this is somebody's first time. Whoever has used Whir before the
+    /// welcome existed has left some setting behind, and doesn't need one.
+    /// Asked before anything else is saved, and remembered: quitting halfway
+    /// brings the welcome back.
+    static func needsWelcome() -> Bool {
+        if defaults.object(forKey: welcomedKey) == nil {
+            let saved = defaults.persistentDomain(forName: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName) ?? [:]
+            isWelcomed = saved.keys.contains { $0.hasPrefix("whir.") }
+        }
+        return !isWelcomed
+    }
+
     /// What a file chosen in a project opens in.
     enum FileOpener: String, CaseIterable {
         case viewer, nano

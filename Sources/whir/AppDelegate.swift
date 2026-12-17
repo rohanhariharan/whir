@@ -44,7 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         window.delegate = self
 
-        tabs = TabHost(frame: frame, before: before)
+        // Asked even when there is something to go back to, so it is settled.
+        let isNew = Preferences.needsWelcome() && before == nil
+        let isTest = ProcessInfo.processInfo.environment["WHIR_BACKGROUND"] != nil
+        tabs = TabHost(
+            frame: frame, before: before,
+            welcome: isTest ? ProcessInfo.processInfo.environment["WHIR_WELCOME"] != nil : isNew
+        )
         tabs.translatesAutoresizingMaskIntoConstraints = false
 
         let content = NSView(frame: frame)
@@ -225,6 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SettingsWindow.shared.show(page: .behavior)
         Task { await Updates.shared.check() }
     }
+    @objc private func showWelcome(_ sender: Any?) { tabs.showWelcome() }
     @objc private func openBrowser(_ sender: Any?) {
         guard let session = tabs.current else { return }
         session.split(axis: .horizontal, content: BrowserView(url: nil, directory: session.focused?.content.workingDirectory))
@@ -393,6 +400,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(browserMenu, "Forward", #selector(browserForward(_:)), "]")
         browserItem.submenu = browserMenu
         main.addItem(browserItem)
+
+        let helpItem = NSMenuItem()
+        let helpMenu = NSMenu(title: "Help")
+        add(helpMenu, "Welcome to Whir", #selector(showWelcome(_:)), "")
+        helpItem.submenu = helpMenu
+        main.addItem(helpItem)
+        NSApp.helpMenu = helpMenu
 
         NSApp.mainMenu = main
     }

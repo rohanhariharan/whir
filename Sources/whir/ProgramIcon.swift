@@ -27,6 +27,7 @@ enum ProgramIcon {
 
         if program == "project" { return symbolImage("arrow.triangle.branch", size: size, color: color) }
         if program == "document" { return symbolImage("doc.text", size: size, color: color) }
+        if program == "welcome" { return symbolImage("hand.wave", size: size, color: color) }
         if program == "browser" { return symbolImage("globe", size: size, color: color) }
         if let custom = userIcon(for: program) { return custom }
 
@@ -40,7 +41,41 @@ enum ProgramIcon {
         if let app = application(matching: program) {
             return NSWorkspace.shared.icon(forFile: app.path)
         }
+        if let logo = logo(of: program) { return logo }
         return symbolImage(symbol(for: program), size: size, color: color)
+    }
+
+    /// The logo of a coding agent, which comes with Whir: most have no app.
+    static func logo(of agent: String) -> NSImage? {
+        if let known = logos[agent] { return known }
+        guard let url = Bundle.module.url(forResource: "agent-\(agent)", withExtension: "svg") else { return nil }
+        logos[agent] = NSImage(contentsOf: url)
+        return logos[agent]
+    }
+
+    private static var logos: [String: NSImage] = [:]
+
+    static func greyLogo(of agent: String) -> NSImage? {
+        if let known = logos["grey \(agent)"] { return known }
+        guard let logo = logo(of: agent) else { return nil }
+        // By hand: blending with grey leaves a tint on most displays.
+        let side = 128
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: side * 4, bitsPerPixel: 32
+        ), let pixels = bitmap.bitmapData else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        logo.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+        NSGraphicsContext.restoreGraphicsState()
+        for pixel in stride(from: 0, to: side * side * 4, by: 4) {
+            let light = 0.3 * Double(pixels[pixel]) + 0.59 * Double(pixels[pixel + 1]) + 0.11 * Double(pixels[pixel + 2])
+            for channel in 0..<3 { pixels[pixel + channel] = UInt8(light) }
+        }
+        let grey = NSImage(size: logo.size)
+        grey.addRepresentation(bitmap)
+        logos["grey \(agent)"] = grey
+        return grey
     }
 
     /// Drop `~/Library/Application Support/whir/icons/<program>.png` in and that

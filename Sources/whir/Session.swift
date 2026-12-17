@@ -281,7 +281,12 @@ final class Session: NSView {
             if size.width / 2 >= usable.width { return .horizontal }
             return size.height / 2 >= usable.height ? .vertical : nil
         }
-        let sizes = settledSizes()
+        var sizes = settledSizes(), target = target
+        // The welcome keeps its space once there is anything else to share.
+        if let other = sizes.last(where: { $0.panel.welcome == nil }) {
+            sizes.removeAll { $0.panel.welcome != nil }
+            if target.welcome != nil { target = other.panel }
+        }
         if let own = sizes.first(where: { $0.panel === target }), let axis = fit(own.size) { return (target, axis) }
         let largest = sizes.sorted { $0.size.width * $0.size.height > $1.size.width * $1.size.height }
         for (panel, size) in largest { if let axis = fit(size) { return (panel, axis) } }

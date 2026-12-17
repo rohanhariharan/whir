@@ -33,7 +33,12 @@ final class TabHost: NSView {
     private var railProgress: CGFloat = 1
     private let railToggle = ChromeButton(symbol: "sidebar.left", label: "Toggle sidebar (⌘\\)")
     private var refreshTimer: Timer?
-    private var bookmarks: [Bookmark] = []
+    private var bookmarks: [Bookmark] = [] {
+        didSet {
+            sidebar.bookmarks = bookmarks
+            for panel in welcomes { panel.welcome?.model.bookmarks = bookmarks }
+        }
+    }
 
     private var sidebarWidth: CGFloat { (SidebarView.width * railProgress).rounded() }
 
@@ -45,7 +50,7 @@ final class TabHost: NSView {
     }
 
     /// With `before`, as it was left, around shells that are still running.
-    init(frame: NSRect, before: Layout? = nil) {
+    init(frame: NSRect, before: Layout? = nil, welcome: Bool = false) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = Theme.current.chrome.cgColor
@@ -93,20 +98,21 @@ final class TabHost: NSView {
         }
 
         loadBookmarks()
-        sidebar.bookmarks = bookmarks
         sidebar.onAddBookmark = { [weak self] command in
             self?.addBookmark(command)
         }
         sidebar.onRunBookmark = { [weak self] index in
             guard let self, self.bookmarks.indices.contains(index) else { return }
-            let command = self.bookmarks[index].command
-            guard let terminal = self.current?.focused?.terminal else { return }
-            terminal.session.write(command + "\r")
+            self.run(self.bookmarks[index].command)
+        }
+        sidebar.onRemoveBookmark = { [weak self] index in
+            guard let self, self.bookmarks.indices.contains(index) else { return }
+            self.removeBookmark(self.bookmarks[index].command)
         }
 
         if let before { goBack(to: before) } else {
             workspaces = [Workspace(name: "whir")]
-            addSession()
+            if welcome { showWelcome() } else { addSession() }
         }
 
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -460,6 +466,12 @@ final class TabHost: NSView {
         else { return }
         let workspace = workspaces[workspaceIndex]
 
+        // Nobody closes the welcome to leave: a terminal is what comes next.
+        if workspaces.count == 1, workspace.sessions.count == 1, session.allPanels().allSatisfy({ $0.welcome != nil }) {
+            Preferences.isWelcomed = true
+            addSession()
+        }
+
         session.tearDown()
         session.removeFromSuperview()
         workspace.sessions.remove(at: index)
@@ -500,6 +512,40 @@ final class TabHost: NSView {
         })
     }
 
+    // MARK: - Welcome
+
+    private var welcomes: [PanelView] {
+        workspaces.flatMap(\.sessions).flatMap { $0.allPanels() }.filter { $0.welcome != nil }
+    }
+
+    /// The same one again if it is still open.
+    func showWelcome() {
+        if let open = welcomes.first, let place = find(pane: open.id) {
+            if let index = self.place(of: place.session) { select(workspace: index.workspace, session: index.session) }
+            return place.session.focus(open)
+        }
+        let view = WelcomeView(), model = view.model
+        let session = addSession(view, to: activeWorkspace, show: true)
+        guard let id = session.allPanels().first?.id else { return }
+        model.bookmarks = bookmarks
+        model.addBookmark = { [weak self] in self?.addBookmark($0) }
+        model.removeBookmark = { [weak self] in self?.removeBookmark($0) }
+        model.openPane = { [weak self] last in
+            guard let place = self?.find(pane: id) else { return nil }
+            let terminal = TerminalView(directory: nil)
+            // Agents share one side, so this page keeps its own.
+            if let last, place.session.allPanels().contains(where: { $0 === last }) {
+                return place.session.split(last, axis: .vertical, content: terminal)
+            }
+            let room = place.session.room(beside: place.panel)
+            return place.session.split(room.panel, axis: room.axis, content: terminal)
+        }
+        model.showPane = { [weak self] panel in self?.find(pane: panel.id)?.session.focus(panel) }
+        model.finish = { [weak self] in
+            if let place = self?.find(pane: id) { place.session.close(place.panel) }
+        }
+    }
+
     // MARK: - Bookmarks
 
     private func loadBookmarks() {
@@ -512,7 +558,25 @@ final class TabHost: NSView {
     private func addBookmark(_ command: String) {
         let name = command.split(separator: " ").first.map(String.init) ?? command
         bookmarks.append(Bookmark(name: name, command: command))
-        sidebar.bookmarks = bookmarks
+        saveBookmarks()
+    }
+
+    private func removeBookmark(_ command: String) {
+        bookmarks.removeAll { $0.command == command }
+        saveBookmarks()
+    }
+
+    /// In the terminal you are in, or one beside whatever else that is.
+    private func run(_ command: String) {
+        guard let session = current, let panel = session.focused else { return }
+        if let terminal = panel.terminal { return terminal.session.write(command + "\r") }
+        let terminal = TerminalView(directory: panel.content.workingDirectory)
+        let room = session.room(beside: panel)
+        session.split(room.panel, axis: room.axis, content: terminal)
+        terminal.run(command)
+    }
+
+    private func saveBookmarks() {
         if let data = try? JSONEncoder().encode(bookmarks) {
             UserDefaults.standard.set(data, forKey: "whir.bookmarks")
         }

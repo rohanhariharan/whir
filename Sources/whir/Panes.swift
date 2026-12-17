@@ -10,9 +10,10 @@ final class PanelView: NSView {
     var browser: BrowserView? { content as? BrowserView }
     var reader: ReaderView? { content as? ReaderView }
     var project: ProjectView? { content as? ProjectView }
+    var welcome: WelcomeView? { content as? WelcomeView }
     /// What it is, for commands and for saying what can't be done with it.
     var kind: String {
-        browser != nil ? "browser" : reader != nil ? "document" : project != nil ? "project" : "terminal"
+        browser != nil ? "browser" : reader != nil ? "document" : project != nil ? "project" : welcome != nil ? "welcome" : "terminal"
     }
     let header = PanelHeader()
     private var findBar: FindBar?
@@ -62,6 +63,7 @@ final class PanelView: NSView {
             let folder = short(reader.file.deletingLastPathComponent().path)
             return .init(title: reader.title, detail: reader.problem == "deleted" ? "Deleted from \(folder)" : folder, program: "document")
         }
+        if let welcome { return .init(title: welcome.title, program: "welcome") }
         guard let terminal else { return .init() }
         let path = short(terminal.session.workingDirectory() ?? "")
         let title = terminal.programTitle ?? terminal.title
