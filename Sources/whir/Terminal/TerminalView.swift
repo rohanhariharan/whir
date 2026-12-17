@@ -64,6 +64,9 @@ final class TerminalView: NSView, PaneContent {
     private let metalLayer = CAMetalLayer()
     private var surface: MetalSurface?
     private var renderScheduled = false
+    /// Something has changed since the last frame that could be shown.
+    private var isBehind = false
+    private var sightObservers: [(center: NotificationCenter, observer: NSObjectProtocol)] = []
     /// The last frame, kept for questions about what is where.
     private(set) var snapshot = GridSnapshot()
 
@@ -169,6 +172,7 @@ final class TerminalView: NSView, PaneContent {
                 self.onExit?()
             }
         }
+        watchForSight()
         invalidateMetrics()
         textObserver = NotificationCenter.default.addObserver(
             forName: Preferences.textChanged, object: nil, queue: nil
@@ -203,6 +207,7 @@ final class TerminalView: NSView, PaneContent {
 
     deinit {
         textObserver.map(NotificationCenter.default.removeObserver)
+        for (center, observer) in sightObservers { center.removeObserver(observer) }
         programTimer?.invalidate()
         autoscroll?.invalidate()
         scrollThumbTimer?.invalidate()
@@ -359,6 +364,29 @@ final class TerminalView: NSView, PaneContent {
     // MARK: - Rendering
 
     /// Coalesce every reason to redraw into one frame per run loop turn.
+    private var isOnScreen: Bool {
+        guard let window, window.occlusionState.contains(.visible), !isHiddenOrHasHiddenAncestor else { return false }
+        let display = window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+        return CGDisplayIsAsleep(display ?? CGMainDisplayID()) == 0
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        catchUp()
+    }
+
+    private func catchUp() { if isBehind { requestRender() } }
+
+    private func watchForSight() {
+        let screens = NSWorkspace.shared.notificationCenter
+        for (center, name) in [
+            (NotificationCenter.default, NSWindow.didChangeOcclusionStateNotification), (NotificationCenter.default, NSWindow.didChangeScreenNotification),
+            (screens, NSWorkspace.screensDidWakeNotification), (screens, NSWorkspace.sessionDidBecomeActiveNotification),
+        ] {
+            sightObservers.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.catchUp() }))
+        }
+    }
+
     func requestRender() {
         guard !renderScheduled else { return }
         renderScheduled = true
@@ -389,6 +417,11 @@ final class TerminalView: NSView, PaneContent {
 
         updateSnapshot()
         placeScrollThumb()
+
+        // Without a screen to show it on, asking for a frame can take a second,
+        // and everything else in the app would wait: shells, agents, commands.
+        isBehind = !isOnScreen
+        if isBehind { return }
 
         surface.render(
             snapshot: snapshot,
