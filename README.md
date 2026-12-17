@@ -40,7 +40,8 @@ Scripts/test-control.py       # after swift build: drives a copy in the backgrou
 ```
 
 `App/` holds the app's `Info.plist`, where the version number is, and what
-programs running in Whir may ask macOS for.
+programs running in Whir may ask macOS for. `App/Icon/draw.py` draws the icon.
+After changing it, `Scripts/build-icon.sh` compiles it, which needs Xcode 26.
 
 The app is signed for the Mac that built it. A downloaded copy is blocked until
 its owner allows it in System Settings → Privacy & Security. To avoid that, set
@@ -187,8 +188,10 @@ in Whir's browser. Settings → Agents turns commands off.
 
 `⌘,` opens them. Appearance picks light, dark or whatever the Mac is using, and
 the terminal's font, size and line spacing. Box lines and prompt arrows are
-always drawn from the bundled Fira Code, so they join up in any font. Keyboard
-lists every shortcut. Agents installs the guide that `whir skill install` does.
+always drawn from the bundled Fira Code, so they join up in any font. It also
+has a second icon for the Dock, with the whole pinwheel in colour. macOS goes
+back to the standard one when Whir quits. Keyboard lists every shortcut. Agents
+installs the guide that `whir skill install` does.
 
 ## Updates
 

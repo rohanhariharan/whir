@@ -30,7 +30,7 @@ cp $products/whir $app/Contents/MacOS/whir
 # Debug notes name the folders it was built in.
 strip -S -x $app/Contents/MacOS/whir
 cp -R $products/whir_whir.bundle $app/Contents/Resources/
-cp Sources/whir/Resources/whir.icns $app/Contents/Resources/
+cp App/Icon/compiled/Assets.car App/Icon/compiled/Whir.icns $app/Contents/Resources/
 cp -R App/Licenses $app/Contents/Resources/Licenses
 cp LICENSE $app/Contents/Resources/Licenses/Whir.txt
 cp App/Info.plist $app/Contents/Info.plist

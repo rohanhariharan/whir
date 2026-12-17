@@ -5,7 +5,8 @@
 	<key>CFBundleIdentifier</key><string>dev.ptype.whir</string>
 	<key>CFBundleName</key><string>Whir</string>
 	<key>CFBundleExecutable</key><string>whir</string>
-	<key>CFBundleIconFile</key><string>whir</string>
+	<key>CFBundleIconFile</key><string>Whir</string>
+	<key>CFBundleIconName</key><string>Whir</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
 	<key>CFBundleShortVersionString</key><string>0.2.1</string>

@@ -7,7 +7,7 @@ final class SettingsWindow: NSWindowController {
 
     private init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 740, height: 580),
+            contentRect: NSRect(x: 0, y: 0, width: 740, height: 614),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false
         )

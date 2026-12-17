@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AppearanceSettings: View {
     @State private var appearance = Preferences.appearance
+    @State private var icon = AppIcon.current
     @State private var family = Preferences.textFamily
     @State private var size = Preferences.textSize
     @State private var spacing = Preferences.lineSpacing
@@ -21,6 +22,14 @@ struct AppearanceSettings: View {
                 }
                 .padding(.vertical, 6)
                 .onChange(of: appearance) { _, value in Preferences.appearance = value }
+                HStack(spacing: 6) {
+                    SettingLabel(title: "App icon", detail: "In the Dock while Whir is open.")
+                    Spacer()
+                    ForEach(AppIcon.allCases, id: \.self) { choice in
+                        IconChoice(icon: choice, isSelected: icon == choice) { icon = choice }
+                    }
+                }
+                .onChange(of: icon) { _, value in AppIcon.current = value }
             }
 
             Section {
@@ -76,6 +85,32 @@ struct AppearanceSettings: View {
     private var families: [String] {
         guard let family, !Fonts.families.contains(family) else { return Fonts.families }
         return Fonts.families + [family]
+    }
+}
+
+private struct IconChoice: View {
+    let icon: AppIcon
+    let isSelected: Bool
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            if let picture = icon.picture {
+                Image(nsImage: picture)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 44, height: 44)
+                    .padding(4)
+                    .overlay {
+                        if isSelected { RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(.tint, lineWidth: 2) }
+                    }
+                    .contentShape(.rect)
+            }
+        }
+        .buttonStyle(.plain)
+        .help(icon == .standard ? "Standard" : "Inverted")
+        .accessibilityLabel(icon == .standard ? "Standard" : "Inverted")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
