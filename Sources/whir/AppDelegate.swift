@@ -24,7 +24,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.title = "Whir"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        window.backgroundColor = theme.chrome
         // An empty toolbar makes the title bar tall enough to hold a row of
         // controls and centres the traffic lights on it.
         window.toolbar = NSToolbar()
@@ -53,9 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         tabs.translatesAutoresizingMaskIntoConstraints = false
 
-        let content = NSView(frame: frame)
-        content.wantsLayer = true
-        content.layer?.backgroundColor = theme.chrome.cgColor
+        let content = GlassView(frame: frame)
         content.addSubview(tabs)
 
         NSLayoutConstraint.activate([
@@ -458,8 +455,15 @@ extension AppDelegate: NSWindowDelegate {
         proposed.union([.fullScreen, .autoHideMenuBar, .autoHideToolbar])
     }
 
+    func windowWillEnterFullScreen(_ notification: Notification) { glass?.isSolid = true }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { glass?.isSolid = false }
     func windowDidEnterFullScreen(_ notification: Notification) { tabs.needsLayout = true }
-    func windowDidExitFullScreen(_ notification: Notification) { tabs.needsLayout = true }
+    func windowDidExitFullScreen(_ notification: Notification) {
+        glass?.isSolid = false
+        tabs.needsLayout = true
+    }
+
+    private var glass: GlassView? { window.contentView as? GlassView }
 }
 
 extension AppDelegate: NSMenuItemValidation {

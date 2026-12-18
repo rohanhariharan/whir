@@ -124,13 +124,20 @@ The title bar is one line: traffic lights, the sidebar toggle, the rail's
 buttons, then the focused panel's program or folder and its path. The toggle
 stays in the same spot whether the rail is open or closed.
 
-An idle session is named after its folder and a busy one after its program.
+An idle session is named after its folder and a busy one after its program. One
+with several panes shows the icons of up to three, then how many more there are;
+past three, an agent with something to say comes first. Press it to list its
+panes by name, and one of those to go to it. Press it again to put them away.
 
 With more than one panel, the one with the keyboard wears a hairline in the
 accent colour. A terminal without the keyboard draws its cursor hollow.
 
-Regions are told apart by surface colour: no dividers, gradients or blur. Every
-colour, including the terminal's 16, is in `Theme.swift`.
+In a window the sidebar and the space around the panes are frosted glass, with
+the theme's colour over it; the panes themselves are solid, so text is as clear
+as ever. Full screen is solid, and so is the glass if you turn on Reduce
+Transparency in System Settings. Regions are told apart by surface colour: no
+dividers or gradients. Every colour, including the terminal's 16, is in
+`Theme.swift`.
 
 In full screen the empty title bar hides, and comes down with the menu bar when
 you point at the top of the screen, so nothing covers the panes.

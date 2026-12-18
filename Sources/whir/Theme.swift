@@ -70,6 +70,10 @@ struct Theme {
     var hover: NSColor { own(0x202022, 0xe6e4de) { Palette.mix(chromeValue, $0.ink, isDark ? 0.05 : 0.06) } }
     var selected: NSColor { own(0x2b2b2e, 0xdbd8d0) { Palette.mix(chromeValue, $0.ink, isDark ? 0.11 : 0.12) } }
 
+    /// The same two over glass, which shows through them.
+    var hoverGlass: NSColor { ink.withAlphaComponent(isDark ? 0.07 : 0.055) }
+    var pressedGlass: NSColor { ink.withAlphaComponent(isDark ? 0.13 : 0.11) }
+
     var ink: NSColor { Palette.hex(variant.ink) }
     var secondary: NSColor { own(0xa0a0a6, 0x5f5d58) { Palette.mix($0.pane, $0.ink, 0.7) } }
     var tertiary: NSColor { own(0x7c7c83, 0x77756e) { Palette.mix($0.pane, $0.ink, 0.52) } }

@@ -128,7 +128,6 @@ enum Preferences {
             view.subviews.forEach(repaint)
         }
         for window in NSApp.windows {
-            if window is MainWindow { window.backgroundColor = Theme.current.chrome }
             if let frame = window.contentView?.superview ?? window.contentView { repaint(frame) }
         }
         NotificationCenter.default.post(name: themeChanged, object: nil)

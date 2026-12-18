@@ -4,6 +4,9 @@ import AppKit
 /// panel open, that panel is a child of this view — there is no state where a
 /// terminal is not in a panel.
 final class Session: NSView {
+    /// Its panes are listed under it in the sidebar.
+    var isExpanded = false
+
     /// What commands call this session.
     let id = ShortID.next("s")
     private var root: NSView
@@ -31,7 +34,6 @@ final class Session: NSView {
         root = first
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = Theme.current.chrome.cgColor
         addSubview(first)
         focused = first
         adopt(first)
@@ -42,7 +44,6 @@ final class Session: NSView {
         root = group.root.build(agents: agents, earlier: earlier)
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = Theme.current.chrome.cgColor
         addSubview(root)
         let panels = allPanels()
         focused = panels.first { $0.id == group.focused } ?? panels.first
@@ -62,12 +63,6 @@ final class Session: NSView {
     override func layout() {
         super.layout()
         root.frame = bounds
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        layer?.backgroundColor = Theme.current.chrome.cgColor
-        window?.backgroundColor = Theme.current.chrome
     }
 
     override func viewDidMoveToWindow() {

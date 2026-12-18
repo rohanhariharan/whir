@@ -56,7 +56,6 @@ final class TabHost: NSView {
     init(frame: NSRect, before: Layout? = nil, welcome: Bool = false) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = Theme.current.chrome.cgColor
 
         addSubview(sidebar)
         addSubview(content)
@@ -68,8 +67,13 @@ final class TabHost: NSView {
         railToggle.onClick = { [weak self] in self?.toggleSidebar() }
 
         sidebar.onSelectSession = { [weak self] workspace, session in
-            self?.select(workspace: workspace, session: session)
+            guard let self, let chosen = self.workspaces[safe: workspace]?.sessions[safe: session] else { return }
+            // Going to a session lists its panes; pressing it again, once you
+            // are there, puts them away or brings them back.
+            chosen.isExpanded = chosen.allPanels().count > 1 && (chosen !== self.current || !chosen.isExpanded)
+            self.select(workspace: workspace, session: session)
         }
+        sidebar.onSelectPane = { [weak self] id in self?.revealAgent(id) }
         sidebar.onNewSession = { [weak self] in self?.addSession() }
         sidebar.onNewWorkspace = { [weak self] in self?.addWorkspace() }
         sidebar.onRename = { [weak self] index, name in
@@ -178,11 +182,6 @@ final class TabHost: NSView {
             }
         }
         for task in tasks { task.shelf?.frame = content.bounds }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        layer?.backgroundColor = Theme.current.chrome.cgColor
     }
 
     // MARK: - Sessions
@@ -871,15 +870,11 @@ final class TabHost: NSView {
                 colorIndex: workspace.colorIndex,
                 collapsed: workspace.collapsed,
                 sessions: workspace.sessions.map { session in
-                    // An idle shell is named by its folder already.
-                    let panel = session.focused
-                    let program = panel?.terminal.map { $0.editor?.program ?? $0.program } ?? panel?.heading.program
-                    let folder = panel?.terminal?.session.workingDirectory().map { (($0 as NSString).abbreviatingWithTildeInPath as NSString).lastPathComponent }
+                    let panes = session.allPanels().map(Self.info)
+                    let front = panes.first { $0.id == session.focused?.id }
                     return TabInfo(
-                        title: panel?.content.title ?? "",
-                        detail: program == nil ? "" : folder ?? "",
-                        program: program,
-                        activity: session.activity
+                        title: front?.title ?? "", detail: front?.detail ?? "", activity: session.activity,
+                        panes: panes, focused: front?.id, expanded: session.isExpanded && panes.count > 1
                     )
                 },
                 selected: workspace.selected
@@ -903,6 +898,16 @@ final class TabHost: NSView {
         for panel in current?.allPanels() ?? [] { panel.refreshHeading() }
         noteConversations()
         saveLayout()
+    }
+
+    private static func info(_ panel: PanelView) -> PaneInfo {
+        // An idle shell is named by its folder already.
+        let program = panel.terminal.map { $0.editor?.program ?? $0.program } ?? panel.heading.program
+        let folder = panel.terminal?.session.workingDirectory().map { (($0 as NSString).abbreviatingWithTildeInPath as NSString).lastPathComponent }
+        return PaneInfo(
+            id: panel.id, title: panel.content.title, detail: program == nil ? "" : folder ?? "",
+            program: program, activity: panel.terminal?.activity
+        )
     }
 
     private var conversationsNoted = Date.distantPast

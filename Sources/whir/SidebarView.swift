@@ -11,13 +11,36 @@ struct Bookmark: Codable, Equatable {
     }
 }
 
-/// What the rail needs to know about a session: what to call it, where it is,
-/// and the program for its icon.
-struct TabInfo: Equatable {
+/// What to call a pane, where it is, and the program for its icon.
+struct PaneInfo: Equatable {
+    var id: String
     var title: String
     var detail: String
     var program: String?
     var activity: AgentActivity?
+}
+
+/// What the rail needs to know about a session: the pane it goes by, and all of
+/// them.
+struct TabInfo: Equatable {
+    var title: String
+    var detail: String
+    var activity: AgentActivity?
+    var panes: [PaneInfo]
+    var focused: String?
+    /// Its panes are listed under it.
+    var expanded: Bool
+
+    static let mostIcons = 3
+
+    /// The panes whose icons fit, in the order they are on screen. Past three,
+    /// an agent with something to say comes first, then the pane in use.
+    var shown: [PaneInfo] {
+        guard panes.count > Self.mostIcons else { return panes }
+        func rank(_ pane: PaneInfo) -> Int { (pane.activity?.state.rawValue ?? 0) * 2 + (pane.id == focused ? 1 : 0) }
+        let chosen = panes.enumerated().sorted { (rank($1.element), $0.offset) < (rank($0.element), $1.offset) }.prefix(Self.mostIcons)
+        return chosen.sorted { $0.offset < $1.offset }.map(\.element)
+    }
 }
 
 /// One workspace in the rail: a named group of sessions.
@@ -63,6 +86,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     }
 
     var onSelectSession: ((Int, Int) -> Void)?
+    var onSelectPane: ((String) -> Void)?
     var onNewSession: (() -> Void)?
     var onOpenProject: (() -> Void)?
     var onNewWorkspace: (() -> Void)?
@@ -83,6 +107,15 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         case addBookmark
         case workspace(Int)
         case session(workspace: Int, session: Int)
+        case pane(String)
+    }
+
+    /// Where an agent's state goes: over a pane's icon, in its session's row or
+    /// in its own, or beside the chevron of a folded workspace.
+    private enum Mark: Hashable {
+        case workspace(Int)
+        case icon(String)
+        case row(String)
     }
 
     private var targets: [(target: Target, rect: NSRect)] = []
@@ -138,8 +171,8 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     private var renameField: InlineField?
     private var renaming: Int?
     private var bookmarkField: InlineField?
-    /// One per working agent on screen, keyed by the row it sits in.
-    private var dots: [Target: WorkingDots] = [:]
+    /// One per working agent on screen, keyed by where it is.
+    private var dots: [Mark: WorkingDots] = [:]
 
     private let inset: CGFloat = 10
     private let rowHeight: CGFloat = 30
@@ -158,7 +191,6 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = Theme.current.chrome.cgColor
         newSession.onClick = { [weak self] in self?.onNewSession?() }
         newWorkspace.onClick = { [weak self] in self?.onNewWorkspace?() }
         openProject.onClick = { [weak self] in self?.onOpenProject?() }
@@ -187,7 +219,6 @@ final class SidebarView: NSView, NSTextFieldDelegate {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        layer?.backgroundColor = Theme.current.chrome.cgColor
         needsLayout = true
         needsDisplay = true
     }
@@ -267,6 +298,13 @@ final class SidebarView: NSView, NSTextFieldDelegate {
                     NSRect(x: inset, y: y, width: width, height: rowHeight - 2)
                 ))
                 y += rowHeight
+                let tab = workspace.sessions[sessionIndex]
+                guard tab.expanded, tab.panes.count > 1 else { continue }
+                for pane in tab.panes {
+                    targets.append((.pane(pane.id), NSRect(x: inset + 18, y: y, width: width - 18, height: rowHeight - 4)))
+                    y += rowHeight - 2
+                }
+                y += 4
             }
             y += 12
         }
@@ -292,42 +330,60 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         case let .workspace(index):
             guard let workspace = workspaces[safe: index], workspace.collapsed else { return nil }
             return workspace.sessions.compactMap(\.activity).max { $0.state < $1.state }
+        case let .pane(id):
+            return pane(id)?.activity
         default:
             return nil
         }
     }
 
-    /// Where a row's agent state goes: over the icon of a session, or beside the
-    /// chevron of a folded workspace.
-    private func markRect(for target: Target, in rect: NSRect) -> NSRect {
-        if case .workspace = target {
-            return NSRect(x: rect.maxX - 42, y: rect.midY - 7.5, width: 15, height: 15)
+    private func pane(_ id: String) -> PaneInfo? {
+        workspaces.lazy.flatMap(\.sessions).flatMap(\.panes).first { $0.id == id }
+    }
+
+    /// The nth icon along a row, or the circle after the last of them.
+    private func iconRect(_ index: Int, in rect: NSRect) -> NSRect {
+        NSRect(x: rect.minX + 8 + CGFloat(index) * 19, y: rect.midY - 7.5, width: 15, height: 15)
+    }
+
+    /// Every place in a row that can show an agent's state.
+    private func marks(for target: Target, in rect: NSRect) -> [(mark: Mark, rect: NSRect, state: AgentState)] {
+        switch target {
+        case let .workspace(index):
+            guard let activity = activity(for: target) else { return [] }
+            return [(.workspace(index), NSRect(x: rect.maxX - 42, y: rect.midY - 7.5, width: 15, height: 15), activity.state)]
+        case let .session(workspace, session):
+            let shown = workspaces[safe: workspace]?.sessions[safe: session]?.shown ?? []
+            return shown.enumerated().map { (.icon($1.id), iconRect($0, in: rect), $1.activity?.state ?? .idle) }
+        case let .pane(id):
+            return [(.row(id), iconRect(0, in: rect), activity(for: target)?.state ?? .idle)]
+        default:
+            return []
         }
-        return NSRect(x: rect.minX + 8, y: rect.midY - 7.5, width: 15, height: 15)
     }
 
     private func placeDots() {
         let theme = Theme.current
         var stale = dots
-        for (target, rect) in targets where activity(for: target)?.state == .working {
-            guard rect.minY >= viewport.minY - 4, rect.maxY <= viewport.maxY + 4 else { continue }
-            let view = stale.removeValue(forKey: target) ?? {
-                let fresh = WorkingDots(frame: .zero)
-                dots[target] = fresh
-                addSubview(fresh, positioned: .below, relativeTo: background)
-                return fresh
-            }()
-            let mark = markRect(for: target, in: rect)
-            let size = WorkingDots.size
-            view.frame = NSRect(
-                x: mark.midX - size.width / 2, y: mark.midY - size.height / 2,
-                width: size.width, height: size.height
-            )
-            view.color = theme.ink
+        for (target, rect) in targets where rect.minY >= viewport.minY - 4 && rect.maxY <= viewport.maxY + 4 {
+            for (key, mark, state) in marks(for: target, in: rect) where state == .working {
+                let view = stale.removeValue(forKey: key) ?? {
+                    let fresh = WorkingDots(frame: .zero)
+                    dots[key] = fresh
+                    addSubview(fresh, positioned: .below, relativeTo: background)
+                    return fresh
+                }()
+                let size = WorkingDots.size
+                view.frame = NSRect(
+                    x: mark.midX - size.width / 2, y: mark.midY - size.height / 2,
+                    width: size.width, height: size.height
+                )
+                view.color = theme.ink
+            }
         }
-        for (target, view) in stale {
+        for (key, view) in stale {
             view.removeFromSuperview()
-            dots[target] = nil
+            dots[key] = nil
         }
     }
 
@@ -342,9 +398,6 @@ final class SidebarView: NSView, NSTextFieldDelegate {
 
     override func draw(_ dirtyRect: NSRect) {
         let theme = Theme.current
-        theme.chrome.setFill()
-        bounds.fill()
-
         // Scrolled rows disappear under the title bar rather than through it.
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
@@ -371,7 +424,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         for (index, bookmark) in bookmarks.enumerated() {
             guard let rect = rect(of: .bookmark(index)) else { continue }
             let hot = hovered == .bookmark(index)
-            fill(rect, hot ? theme.selected : theme.hover, radius: 9)
+            fill(rect, hot ? theme.pressedGlass : theme.hoverGlass, radius: 9)
             Chrome.drawProgram(
                 bookmark.program,
                 in: NSRect(x: rect.midX - 10, y: rect.midY - 10, width: 20, height: 20),
@@ -384,7 +437,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         let ink = hot ? theme.ink : theme.secondary
         if bookmarks.isEmpty {
             guard bookmarkField == nil else { return }
-            if hot { fill(add, theme.hover) }
+            if hot { fill(add, theme.hoverGlass) }
             Chrome.draw("plus", in: NSRect(x: add.minX + 9, y: add.midY - 6, width: 12, height: 12), color: ink)
             Chrome.text(
                 "Save a command",
@@ -392,7 +445,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
                 font: .systemFont(ofSize: 13), color: ink
             )
         } else {
-            if hot { fill(add, theme.hover, radius: 9) }
+            if hot { fill(add, theme.hoverGlass, radius: 9) }
             Chrome.draw(
                 "plus",
                 in: NSRect(x: add.midX - 6, y: add.midY - 6, width: 12, height: 12),
@@ -415,6 +468,15 @@ final class SidebarView: NSView, NSTextFieldDelegate {
                     selected: active && sessionIndex == workspace.selected,
                     hot: hovered == target
                 )
+                guard tab.expanded else { continue }
+                for pane in tab.panes {
+                    guard let rect = self.rect(of: .pane(pane.id)) else { continue }
+                    drawPane(
+                        pane, in: rect, theme: theme,
+                        focused: active && sessionIndex == workspace.selected && pane.id == tab.focused,
+                        hot: hovered == .pane(pane.id)
+                    )
+                }
             }
         }
     }
@@ -448,42 +510,80 @@ final class SidebarView: NSView, NSTextFieldDelegate {
                 color: color, weight: .semibold
             )
         }
-        if let activity { drawMark(activity.state, in: markRect(for: target, in: header), theme: theme) }
-    }
-
-    @discardableResult
-    private func drawMark(_ state: AgentState, in rect: NSRect, theme: Theme) -> Bool {
-        AgentMark.draw(state, in: rect, theme: theme)
+        for mark in marks(for: target, in: header) { AgentMark.draw(mark.state, in: mark.rect, theme: theme) }
     }
 
     private func drawRow(
         _ tab: TabInfo, target: Target, in rect: NSRect, theme: Theme, selected: Bool, hot: Bool
     ) {
-        if selected { fill(rect, theme.selected) } else if hot { fill(rect, theme.hover) }
+        if selected { fill(rect, theme.pressedGlass) } else if hot { fill(rect, theme.hoverGlass) }
 
         let ink = selected || hot ? theme.ink : theme.secondary
-        let mark = markRect(for: target, in: rect)
-        if !drawMark(tab.activity?.state ?? .idle, in: mark, theme: theme) {
-            Chrome.drawProgram(tab.program, in: mark, color: ink)
+        let shown = tab.shown
+        for (pane, mark) in zip(shown, marks(for: target, in: rect)) { drawIcon(of: pane, in: mark.rect, theme: theme, color: ink) }
+        var icons = shown.count
+        if tab.panes.count > icons {
+            drawMore(tab.panes.count - icons, in: iconRect(icons, in: rect), theme: theme, color: ink)
+            icons += 1
         }
 
-        let left = rect.minX + 30
-        let right = rect.maxX - 9
-        let used = Chrome.text(
-            tab.title,
-            in: NSRect(x: left, y: rect.minY, width: right - left, height: rect.height),
-            font: .systemFont(ofSize: 13, weight: selected ? .medium : .regular), color: ink
+        // Room for the chevron even while it is away, so the name stays put.
+        let several = tab.panes.count > 1
+        if several, hot || tab.expanded {
+            Chrome.draw(
+                tab.expanded ? "chevron.down" : "chevron.right",
+                in: NSRect(x: rect.maxX - 18, y: rect.midY - 4.5, width: 9, height: 9), color: ink, weight: .semibold
+            )
+        }
+        drawNames(
+            tab.title, detail: tab.detail, activity: tab.activity,
+            from: iconRect(max(0, icons - 1), in: rect).maxX + 7, to: rect.maxX - (several ? 22 : 9), in: rect,
+            font: .systemFont(ofSize: 13, weight: selected ? .medium : .regular), color: ink, quiet: selected ? theme.secondary : theme.tertiary, theme: theme
         )
+    }
+
+    /// One pane of a session that is open in the rail.
+    private func drawPane(_ pane: PaneInfo, in rect: NSRect, theme: Theme, focused: Bool, hot: Bool) {
+        if hot { fill(rect, theme.hoverGlass) }
+        let ink = focused || hot ? theme.ink : theme.secondary
+        let icon = iconRect(0, in: rect)
+        drawIcon(of: pane, in: icon, theme: theme, color: ink)
+        drawNames(
+            pane.title, detail: pane.detail, activity: pane.activity, from: icon.maxX + 7, to: rect.maxX - 9, in: rect,
+            font: .systemFont(ofSize: 12, weight: focused ? .medium : .regular), color: ink, quiet: theme.tertiary, theme: theme
+        )
+    }
+
+    private func drawIcon(of pane: PaneInfo, in rect: NSRect, theme: Theme, color: NSColor) {
+        if !AgentMark.draw(pane.activity?.state ?? .idle, in: rect, theme: theme) { Chrome.drawProgram(pane.program, in: rect, color: color) }
+    }
+
+    /// How many more panes there are than icons.
+    private func drawMore(_ count: Int, in rect: NSRect, theme: Theme, color: NSColor) {
+        let circle = rect.insetBy(dx: -1.5, dy: -1.5).offsetBy(dx: 1, dy: 0)
+        fill(circle, theme.pressedGlass, radius: circle.width / 2)
+        let text = NSAttributedString(string: "+\(count)", attributes: [
+            .font: NSFont.systemFont(ofSize: count > 9 ? 7.5 : 9, weight: .semibold), .foregroundColor: color,
+        ])
+        let size = text.size()
+        text.draw(at: NSPoint(x: circle.midX - size.width / 2, y: circle.midY - size.height / 2))
+    }
+
+    private func drawNames(
+        _ title: String, detail: String, activity: AgentActivity?, from left: CGFloat, to right: CGFloat, in rect: NSRect,
+        font: NSFont, color: NSColor, quiet: NSColor, theme: Theme
+    ) {
+        let used = Chrome.text(title, in: NSRect(x: left, y: rect.minY, width: right - left, height: rect.height), font: font, color: color)
         // What an agent is asking beats which folder it is asking from.
-        let asking = tab.activity?.state == .blocked ? tab.activity?.message ?? "" : ""
-        let detail = asking.isEmpty ? tab.detail : asking
+        let asking = activity?.state == .blocked ? activity?.message ?? "" : ""
+        let detail = asking.isEmpty ? detail : asking
         let detailX = left + used + 7
         if !detail.isEmpty, right - detailX > 24 {
             Chrome.text(
                 detail,
                 in: NSRect(x: detailX, y: rect.minY, width: right - detailX, height: rect.height),
                 font: .systemFont(ofSize: 12),
-                color: asking.isEmpty ? (selected ? theme.secondary : theme.tertiary) : theme.waiting
+                color: asking.isEmpty ? quiet : theme.waiting
             )
         }
     }
@@ -496,7 +596,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
             switch entry.target {
             case let .bookmark(index): return (entry.rect, bookmarks[index].command as NSString)
             case .addBookmark: return bookmarks.isEmpty ? nil : (entry.rect, "Save a command")
-            case .session:
+            case .session, .pane:
                 // The row cuts a long question short.
                 guard let activity = activity(for: entry.target), !activity.message.isEmpty else { return nil }
                 return (entry.rect, activity.message as NSString)
@@ -554,7 +654,10 @@ final class SidebarView: NSView, NSTextFieldDelegate {
             if event.clickCount == 2 { beginRename(index) }
             else if event.clickCount == 1 { onHeaderClick?(index) }
         case let .session(workspace, session):
-            onSelectSession?(workspace, session)
+            // The second press of a double click is not another opinion.
+            if event.clickCount == 1 { onSelectSession?(workspace, session) }
+        case let .pane(id):
+            onSelectPane?(id)
         case let .bookmark(index):
             onRunBookmark?(index)
         case .addBookmark:
