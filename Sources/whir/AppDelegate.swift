@@ -214,7 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func closePanel(_ sender: Any?) {
         // ⌘W closes whatever is in front, and that may be Settings.
         if let front = NSApp.keyWindow, front !== window { front.performClose(sender) }
-        else { tabs.current?.close() }
+        else { tabs.closePaneAsking() }
     }
     @objc private func zoomPanel(_ sender: Any?) {
         if let session = tabs.current, let panel = session.focused { session.toggleZoom(panel) }
@@ -245,6 +245,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             session.show(file: url, beside: focused)
         }
     }
+    @objc private func showAgents(_ sender: Any?) { tabs.showAgents() }
+    @objc func showPalette(_ sender: Any?) { tabs.togglePalette() }
     @objc private func goToWaiting(_ sender: Any?) { if tabs.revealWaiting() == nil { NSSound.beep() } }
     @objc private func browserAddress(_ sender: Any?) { tabs.current?.focused?.browser?.editAddress() }
     @objc private func browserReload(_ sender: Any?) { tabs.current?.focused?.browser?.reload(sender) }
@@ -264,7 +266,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func focusDown(_ sender: Any?) { tabs.current?.focus(direction: .down) }
     @objc private func newTab(_ sender: Any?) { tabs.addSession() }
-    @objc private func closeTab(_ sender: Any?) { tabs.closeCurrentSession() }
+    @objc private func closeTab(_ sender: Any?) { tabs.closeSessionAsking() }
+    @objc private func reopenClosed(_ sender: Any?) { if !tabs.reopenClosed() { NSSound.beep() } }
     @objc private func nextTab(_ sender: Any?) { tabs.selectNext() }
     @objc private func newWorkspace(_ sender: Any?) { tabs.addWorkspace() }
     @objc private func toggleSidebar(_ sender: Any?) { tabs.toggleSidebar() }
@@ -348,9 +351,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: "File")
+        add(fileMenu, "Command Palette", #selector(showPalette(_:)), "k")
         add(fileMenu, "New Session", #selector(newTab(_:)), "t")
         add(fileMenu, "New Workspace", #selector(newWorkspace(_:)), "n", [.command, .shift])
         add(fileMenu, "Close Session", #selector(closeTab(_:)), "W", [.command, .shift])
+        add(fileMenu, "Reopen Closed Pane", #selector(reopenClosed(_:)), "T", [.command, .shift])
         add(fileMenu, "Open File…", #selector(openDocument(_:)), "o")
         add(fileMenu, "Toggle Sidebar", #selector(toggleSidebar(_:)), "\\", [.command])
         fileMenu.addItem(.separator())
@@ -374,6 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(paneMenu, "Focus Up", #selector(focusUp(_:)), String(UnicodeScalar(NSUpArrowFunctionKey)!), [.command, .option])
         add(paneMenu, "Focus Down", #selector(focusDown(_:)), String(UnicodeScalar(NSDownArrowFunctionKey)!), [.command, .option])
         paneMenu.addItem(.separator())
+        add(paneMenu, "Show Agents", #selector(showAgents(_:)), "i", [.command, .shift])
         add(paneMenu, "Go to Waiting Agent", #selector(goToWaiting(_:)), "a", [.command, .shift])
         paneItem.submenu = paneMenu
         main.addItem(paneItem)
@@ -431,6 +437,16 @@ extension AppDelegate: NSWindowDelegate {
         NSApp.terminate(sender)
         return false
     }
+
+    /// The empty toolbar that holds the traffic lights would stay put in full
+    /// screen, a solid bar over the top of every pane. It hides instead, and
+    /// comes down with the menu bar when you point there.
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {
+        proposed.union([.fullScreen, .autoHideMenuBar, .autoHideToolbar])
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) { tabs.needsLayout = true }
+    func windowDidExitFullScreen(_ notification: Notification) { tabs.needsLayout = true }
 }
 
 extension AppDelegate: NSMenuItemValidation {
@@ -445,6 +461,7 @@ extension AppDelegate: NSMenuItemValidation {
             item.title = tabs.current?.zoomed == nil ? "Expand Pane" : "Shrink Pane"
             return tabs.current?.focused?.split != nil
         case #selector(detachPanel(_:)): return tabs.current?.focused?.split != nil
+        case #selector(reopenClosed(_:)): return tabs.canReopen
         default: return true
         }
     }

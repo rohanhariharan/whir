@@ -36,6 +36,8 @@ final class TerminalView: NSView, PaneContent {
     var activity: AgentActivity? { records.summary }
     var onActivity: ((_ old: AgentActivity?, _ new: AgentActivity?) -> Void)?
     private var records = AgentRecords()
+    /// When `activity` last changed state, to say how long it has been at it.
+    private(set) var activitySince = Date()
     /// The program in here reports its state, so `activity` can be trusted.
     var isReporting: Bool { records.isReporting }
 
@@ -52,6 +54,9 @@ final class TerminalView: NSView, PaneContent {
     var commandEnded: Date?
     /// The conversation of the agent in front, to open again after a restart.
     var conversation: Conversation?
+    /// What a pane that was closed showed, to put back before its new shell
+    /// starts.
+    var earlier: [UInt8]?
 
     private var started = false
     private(set) var cellW: CGFloat = 8
@@ -320,6 +325,10 @@ final class TerminalView: NSView, PaneContent {
         if let resumes {
             session.resume(resumes, gridSize)
         } else {
+            if let earlier {
+                ghostty?.write(earlier[...])
+                self.earlier = nil
+            }
             session.start(gridSize, directory: directory, variables: controlVariables)
             waitForPrompt()
         }
@@ -354,6 +363,7 @@ final class TerminalView: NSView, PaneContent {
         let old = records.summary
         change(&records)
         let new = records.summary
+        if old?.state != new?.state { activitySince = Date() }
         if old != new { onActivity?(old, new) }
     }
 

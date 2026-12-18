@@ -178,10 +178,12 @@ extension Layout.Node {
         self.halves = halves
     }
 
-    /// The views again.
-    func build() -> NSView {
+    /// The views again. `agents` says whether a shell that has to start again
+    /// reopens the conversation its agent had; `earlier` is what panes showed
+    /// before, by name, to put back on their screens.
+    func build(agents: Bool = Preferences.reopensAgents, earlier: [String: [UInt8]] = [:]) -> NSView {
         if let halves, halves.count == 2 {
-            let first = halves[0].build(), second = halves[1].build()
+            let first = halves[0].build(agents: agents, earlier: earlier), second = halves[1].build(agents: agents, earlier: earlier)
             let share = CGFloat(min(0.92, max(0.08, ratio ?? 0.5)))
             let split = SplitNodeView(axis: stacked == true ? .vertical : .horizontal, ratio: share, first: first, second: second)
             (first as? PanelView)?.split = split
@@ -194,12 +196,13 @@ extension Layout.Node {
         case .terminal:
             // A shell cut off by a restart starts again, and so does its agent,
             // in the folder it keeps its conversations by.
-            let reopening = pane.shell == nil && Preferences.reopensAgents ? pane.agent.flatMap { agent in
+            let reopening = pane.shell == nil && agents ? pane.agent.flatMap { agent in
                 agent.command.map { (agent.folder, $0) }
             } : nil
             let folder = reopening.map(\.0).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
             let terminal = TerminalView(directory: folder ?? pane.folder, resuming: pane.shell)
             if let editor = pane.editor, let file = pane.editing, pane.shell != nil { terminal.editor = (editor, file) }
+            terminal.earlier = earlier[pane.id]
             if let command = reopening?.1, folder != nil { terminal.run(command) }
             content = terminal
         case .browser: content = BrowserView(url: pane.address.flatMap(URL.init), directory: pane.folder)
@@ -207,6 +210,14 @@ extension Layout.Node {
         case .project: content = ProjectView(folder: pane.folder ?? NSHomeDirectory(), base: pane.base)
         }
         return PanelView(content, id: pane.id.isEmpty ? nil : pane.id)
+    }
+
+    /// The same panes, to start again: their shells are gone.
+    var restarting: Layout.Node {
+        var node = self
+        node.pane?.shell = nil
+        node.halves = halves?.map(\.restarting)
+        return node
     }
 
     /// Every pane's name, so new ones are never given the same.

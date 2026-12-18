@@ -59,6 +59,14 @@ enum Preferences {
 
     private static let quittingKey = "whir.quitting"
     private static let reopensAgentsKey = "whir.reopensAgents"
+    private static let asksBeforeClosingKey = "whir.asksBeforeClosing"
+
+    /// Closing a pane or session by hand with a program still running in it
+    /// asks first.
+    static var asksBeforeClosing: Bool {
+        get { defaults.object(forKey: asksBeforeClosingKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: asksBeforeClosingKey) }
+    }
 
     /// After a restart, agents open their conversations again in new shells.
     static var reopensAgents: Bool {
@@ -98,6 +106,35 @@ enum Preferences {
     static func applyAppearance() {
         NSApp.appearance = appearance.name.flatMap { NSAppearance(named: $0) }
     }
+
+    private static let colorSchemeKey = "whir.theme"
+
+    /// The theme's id. Its dark or light version shows, as the appearance says.
+    static var colorScheme: String {
+        get { defaults.string(forKey: colorSchemeKey) ?? ColorScheme.whir.id }
+        set {
+            guard newValue != colorScheme else { return }
+            defaults.set(newValue, forKey: colorSchemeKey)
+            repaintEverything()
+        }
+    }
+
+    /// Every view draws its colours again, as if the appearance had changed,
+    /// which is where each of them reads the theme.
+    static func repaintEverything() {
+        func repaint(_ view: NSView) {
+            view.viewDidChangeEffectiveAppearance()
+            view.needsDisplay = true
+            view.subviews.forEach(repaint)
+        }
+        for window in NSApp.windows {
+            if window is MainWindow { window.backgroundColor = Theme.current.chrome }
+            if let frame = window.contentView?.superview ?? window.contentView { repaint(frame) }
+        }
+        NotificationCenter.default.post(name: themeChanged, object: nil)
+    }
+
+    static let themeChanged = Notification.Name("whir.themeChanged")
 
     // MARK: - Terminal text
 

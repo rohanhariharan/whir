@@ -94,6 +94,30 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     private let newWorkspace = ChromeButton(symbol: "folder.badge.plus", label: "New workspace (⇧⌘N)")
 
     private let openProject = ChromeButton(symbol: "arrow.triangle.branch", label: "Changes, files and history (⌥⌘G)")
+    private let agentsButton = AgentsButton()
+    private let agentsList = AgentsList()
+    /// One popover, kept: a new one each time would take the list from one
+    /// that is still closing.
+    private lazy var agentsPopover: NSPopover = {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = true
+        let controller = NSViewController()
+        controller.view = agentsList
+        popover.contentViewController = controller
+        popover.delegate = self
+        return popover
+    }()
+    /// Every agent in the window, the ones that need you first.
+    var agents: [AgentInfo] = [] {
+        didSet {
+            guard oldValue != agents else { return }
+            agentsButton.state = AgentInfo.most(agents)
+            agentsList.agents = agents
+            if agentsShown { agentsPopover.contentSize = agentsList.wanted }
+        }
+    }
+    var onSelectAgent: ((String) -> Void)?
     let background = BackgroundTasksView()
     var tasks: [TaskInfo] {
         get { background.tasks }
@@ -139,6 +163,12 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         newWorkspace.onClick = { [weak self] in self?.onNewWorkspace?() }
         openProject.onClick = { [weak self] in self?.onOpenProject?() }
         addSubview(openProject)
+        agentsButton.onClick = { [weak self] in self?.toggleAgents() }
+        agentsList.onSelect = { [weak self] id in
+            self?.agentsPopover.close()
+            self?.onSelectAgent?(id)
+        }
+        addSubview(agentsButton)
         update.isHidden = true
         update.onClick = { MainActor.assumeIsolated { Updates.shared.openPage() } }
         addSubview(update)
@@ -169,6 +199,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         newWorkspace.frame = NSRect(x: bounds.width - inset - size, y: y, width: size, height: size)
         newSession.frame = NSRect(x: newWorkspace.frame.minX - size - 2, y: y, width: size, height: size)
         openProject.frame = NSRect(x: inset, y: bounds.height - (footerHeight + size) / 2, width: size, height: size)
+        agentsButton.frame = openProject.frame.offsetBy(dx: size + 2, dy: 0)
         update.frame = NSRect(x: bounds.width - inset - update.width, y: openProject.frame.minY, width: update.width, height: size)
         // Open, it lies over the sessions, up to about half way.
         background.room = ((bounds.height - Chrome.barHeight) * 0.55).rounded()
@@ -176,6 +207,25 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         background.frame = NSRect(x: inset, y: bounds.height - footerHeight - reach, width: bounds.width - inset * 2, height: reach)
         arrange()
     }
+
+    // MARK: - Agents
+
+    /// Open the list of agents above its button, or close it.
+    func toggleAgents() {
+        if agentsShown { agentsPopover.close(); return }
+        // Pressing the button while it is open closes it on the way down, so
+        // the click that follows must not open it again.
+        guard Date().timeIntervalSince(agentsClosed) > 0.3 else { return }
+        let popover = agentsPopover
+        popover.contentSize = agentsList.wanted
+        agentsButton.isOpen = true
+        popover.show(relativeTo: agentsButton.bounds, of: agentsButton, preferredEdge: .maxY)
+    }
+
+    /// From the moment it starts to close it counts as closed: the animation
+    /// can take a while when Whir isn't in front.
+    var agentsShown: Bool { agentsButton.isOpen }
+    private var agentsClosed = Date.distantPast
 
     // MARK: - Arranging
 
@@ -398,20 +448,9 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         if let activity { drawMark(activity.state, in: markRect(for: target, in: header), theme: theme) }
     }
 
-    /// Returns false when the state has no mark of its own.
     @discardableResult
     private func drawMark(_ state: AgentState, in rect: NSRect, theme: Theme) -> Bool {
-        switch state {
-        case .blocked:
-            Chrome.drawFilled("exclamationmark.circle.fill", in: rect, mark: theme.chrome, fill: theme.waiting)
-        case .done:
-            Chrome.drawFilled("checkmark.circle.fill", in: rect, mark: theme.chrome, fill: theme.finished)
-        case .error:
-            Chrome.drawFilled("xmark.circle.fill", in: rect, mark: theme.chrome, fill: theme.failed)
-        case .working: return true  // WorkingDots is on top of this spot
-        case .idle: return false
-        }
-        return true
+        AgentMark.draw(state, in: rect, theme: theme)
     }
 
     private func drawRow(
@@ -720,4 +759,12 @@ final class InlineField: NSView {
         layer?.backgroundColor = theme.selected.cgColor
         layer?.borderColor = theme.focusRing.cgColor
     }
+}
+
+extension SidebarView: NSPopoverDelegate {
+    func popoverWillClose(_ notification: Notification) {
+        agentsButton.isOpen = false
+        agentsClosed = Date()
+    }
+
 }

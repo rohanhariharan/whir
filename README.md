@@ -133,6 +133,13 @@ accent colour. A terminal without the keyboard draws its cursor hollow.
 Regions are told apart by surface colour: no dividers, gradients or blur. Every
 colour, including the terminal's 16, is in `Theme.swift`.
 
+In full screen the empty title bar hides, and comes down with the menu bar when
+you point at the top of the screen, so nothing covers the panes.
+
+`⌘K` opens the command palette: type to go to any pane, type a saved command
+into this one, run anything from the menus, open a page of Settings or change
+theme. Return does the top match.
+
 ## Agents
 
 Whir supports the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)
@@ -150,6 +157,22 @@ session. With the sidebar closed, its button turns amber when an agent is
 waiting. An agent that goes from working straight to idle counts as finished.
 
 `⇧⌘A` goes to the next agent waiting for you.
+
+`⇧⌘T` brings back the last pane or session you closed, up to ten of them: in
+its place, in its folder, with what it showed, and with Claude Code or OpenCode
+back in the conversation it had open. What was running in it stopped when it
+closed, so the shell is new.
+
+Closing a pane or session by hand with a program still running in it asks first,
+naming what is running. `whir close` from an agent never asks. Settings,
+Behavior, turns the question off.
+
+Every agent in the window is listed under the button beside the branch icon, at
+the foot of the sidebar, or with `⇧⌘I`: the ones asking first, then failed,
+finished and working, each with what it said and for how long. Press one to go
+to its pane. The button wears the most urgent mark, and the Dock icon counts the
+agents asking for you. Coding agents Whir knows are listed even when they report
+nothing.
 
 Needs you, finished and failed each have a sound, set in Settings (`⌘,`). The
 pane you are typing in stays silent.
@@ -202,8 +225,10 @@ in Whir's browser. Settings → Agents turns commands off.
 
 ## Settings
 
-`⌘,` opens them. Appearance picks light, dark or whatever the Mac is using, and
-the terminal's font, size and line spacing. Box lines and prompt arrows are
+`⌘,` opens them. Appearance picks light, dark or whatever the Mac is using, a
+theme (Whir, Catppuccin, Tokyo Night, Gruvbox, Rosé Pine, Solarized,
+Everforest, Kanagawa, One, GitHub, Ayu or Flexoki, each in a dark and a light
+version), and the terminal's font, size and line spacing. Box lines and prompt arrows are
 always drawn from the bundled Fira Code, so they join up in any font. It also
 has a second icon for the Dock, with the whole pinwheel in colour. macOS goes
 back to the standard one when Whir quits. Keyboard lists every shortcut. Agents

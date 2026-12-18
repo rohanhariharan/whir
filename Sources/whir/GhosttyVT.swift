@@ -98,7 +98,7 @@ final class GhosttyVT {
             let c = color.simd * 255
             return GhosttyColorRgb(r: UInt8(c.x.rounded()), g: UInt8(c.y.rounded()), b: UInt8(c.z.rounded()))
         }
-        var palette = Palette.ansi(dark: theme.isDark).map { rgb($0) }
+        var palette = Palette.ansi(named: theme.named).map { rgb($0) }
         var ink = rgb(theme.ink)
         var pane = rgb(theme.pane)
         var cursor = rgb(theme.cursor)

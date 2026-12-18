@@ -60,16 +60,22 @@ private struct ShortcutGroup: Identifiable {
         }
     }
 
-    private static func keys(_ item: NSMenuItem) -> String {
-        let key = item.keyEquivalent
-        let flags = item.keyEquivalentModifierMask
+    private static func keys(_ item: NSMenuItem) -> String { item.shortcutText }
+}
+
+extension NSMenuItem {
+    /// Its shortcut as the menu shows it, such as ⇧⌘T.
+    var shortcutText: String {
+        let key = keyEquivalent
+        guard !key.isEmpty else { return "" }
+        let flags = keyEquivalentModifierMask
         var text = ""
         if flags.contains(.control) { text += "⌃" }
         if flags.contains(.option) { text += "⌥" }
         // A capital letter asks for Shift by itself.
         if flags.contains(.shift) || key != key.lowercased() { text += "⇧" }
         if flags.contains(.command) { text += "⌘" }
-        return text + (arrows[key.unicodeScalars.first.map { Int($0.value) } ?? 0] ?? key.uppercased())
+        return text + (Self.arrows[key.unicodeScalars.first.map { Int($0.value) } ?? 0] ?? key.uppercased())
     }
 
     private static let arrows = [

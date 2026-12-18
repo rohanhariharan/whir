@@ -3,6 +3,8 @@ import SwiftUI
 
 struct AppearanceSettings: View {
     @State private var appearance = Preferences.appearance
+    @State private var scheme = Preferences.colorScheme
+    @Environment(\.colorScheme) private var shown
     @State private var icon = AppIcon.current
     @State private var family = Preferences.textFamily
     @State private var size = Preferences.textSize
@@ -30,6 +32,16 @@ struct AppearanceSettings: View {
                     }
                 }
                 .onChange(of: icon) { _, value in AppIcon.current = value }
+            }
+
+            Section("Theme") {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
+                    ForEach(ColorScheme.all, id: \.id) { choice in
+                        ThemeChoice(scheme: choice, dark: shown == .dark, isSelected: scheme == choice.id) { scheme = choice.id }
+                    }
+                }
+                .padding(.vertical, 6)
+                .onChange(of: scheme) { _, value in Preferences.colorScheme = value }
             }
 
             Section {
@@ -246,5 +258,49 @@ private struct TextPreview: View {
         .clipShape(.rect(cornerRadius: 8))
         .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.1)) }
         .accessibilityHidden(true)
+    }
+}
+
+/// A theme as a pane would show it: its page, a line of text, and the colours
+/// programs print in.
+private struct ThemeChoice: View {
+    let scheme: ColorScheme
+    let dark: Bool
+    let isSelected: Bool
+    let choose: () -> Void
+
+    private var variant: ColorScheme.Variant { dark ? scheme.dark : scheme.light }
+    private func color(_ v: UInt32) -> Color { Color(nsColor: Palette.hex(v)) }
+
+    var body: some View {
+        Button(action: choose) {
+            VStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 4) {
+                        Text("~").foregroundStyle(color(variant.named[4]))
+                        Text("git status").foregroundStyle(color(variant.ink))
+                    }
+                    .font(.system(size: 10, design: .monospaced))
+                    HStack(spacing: 4) {
+                        ForEach([1, 2, 3, 4, 5, 6], id: \.self) { index in
+                            RoundedRectangle(cornerRadius: 2).fill(color(variant.named[index])).frame(width: 9, height: 9)
+                        }
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .topLeading)
+                .background(color(variant.pane), in: .rect(cornerRadius: 8))
+                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.14)) }
+                .padding(3)
+                .overlay {
+                    if isSelected { RoundedRectangle(cornerRadius: 11).strokeBorder(.tint, lineWidth: 2) }
+                }
+                Text(scheme.name).font(.system(size: 12))
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(scheme.name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

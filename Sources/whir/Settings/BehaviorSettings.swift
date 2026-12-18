@@ -5,6 +5,7 @@ struct BehaviorSettings: View {
     @State private var quitting = Preferences.quitting
     @State private var opener = Preferences.fileOpener
     @State private var reopens = Preferences.reopensAgents
+    @State private var asksBeforeClosing = Preferences.asksBeforeClosing
 
     private var status: String {
         if updates.isChecking { return "Checking…" }
@@ -47,6 +48,13 @@ struct BehaviorSettings: View {
                     )
                 }
                 .onChange(of: reopens) { _, value in Preferences.reopensAgents = value }
+                Toggle(isOn: $asksBeforeClosing) {
+                    SettingLabel(
+                        title: "Ask before closing a running program",
+                        detail: "When you close a pane or session with something still running in it. Commands from agents never ask."
+                    )
+                }
+                .onChange(of: asksBeforeClosing) { _, value in Preferences.asksBeforeClosing = value }
             }
             if let version = updates.version {
                 Section("Updates") {

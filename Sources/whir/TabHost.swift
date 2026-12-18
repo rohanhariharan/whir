@@ -88,6 +88,7 @@ final class TabHost: NSView {
         }
 
         sidebar.onOpenProject = { [weak self] in self?.openProject() }
+        sidebar.onSelectAgent = { [weak self] id in self?.revealAgent(id) }
         sidebar.onOpenTask = { [weak self] id in
             guard let self, let task = self.tasks.first(where: { $0.panel.id == id }) else { return }
             self.open(task)
@@ -146,7 +147,9 @@ final class TabHost: NSView {
         // The toggle stays beside the traffic lights whether the rail is open
         // or closed, so the same spot always undoes what it just did.
         let size = ChromeButton.size
-        railToggle.frame = NSRect(x: 80, y: (bar - size) / 2, width: size, height: size)
+        // Full screen has no traffic lights to sit beside.
+        let fullScreen = window?.styleMask.contains(.fullScreen) == true
+        railToggle.frame = NSRect(x: fullScreen ? 10 : 80, y: (bar - size) / 2, width: size, height: size)
 
         // With the rail open its own edge is the gap; closed, the panes need one.
         let left = max(gap, rail)
@@ -210,8 +213,16 @@ final class TabHost: NSView {
             if let session { self?.detach($0, from: session) }
         }
         session.isHidden = true
-        session.onEmpty = { [weak self, weak session] in
-            if let session { self?.close(session: session) }
+        session.onEmpty = { [weak self, weak session] byHand in
+            if let session { self?.close(session: session, byHand: byHand) }
+        }
+        session.askBeforeClosing = { [weak self] panels, then in
+            guard let self else { return then() }
+            self.askToClose(panels, then: then)
+        }
+        session.onClosed = { [weak self] panel, beside, axis, first, ratio in
+            guard let self, let kept = self.remember([panel], as: { Layout.Node(panel) }) else { return }
+            self.keepClosed(Closed(node: kept.0, earlier: kept.1, place: .beside(beside, axis, first: first, ratio: ratio)))
         }
         session.onActivity = { [weak self, weak session] terminal, old, new in
             guard let self, let session else { return }
@@ -373,6 +384,37 @@ final class TabHost: NSView {
         return nil
     }
 
+    /// Go to the pane an agent runs in.
+    func revealAgent(_ id: String) {
+        let sessions = workspaces.flatMap(\.sessions) + tasks.compactMap(\.shelf)
+        for session in sessions {
+            if let panel = session.allPanels().first(where: { $0.id == id }) { return reveal(panel, in: session) }
+        }
+    }
+
+    /// Open the list of agents, bringing the sidebar back first if it is away.
+    func showAgents() {
+        guard !sidebarVisible else { return sidebar.toggleAgents() }
+        toggleSidebar()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.sidebar.toggleAgents() }
+    }
+
+    /// Every agent in the window: a program that reports its state, or a
+    /// coding agent Whir knows.
+    var agents: [AgentInfo] {
+        let sessions = workspaces.flatMap(\.sessions) + tasks.compactMap(\.shelf)
+        return sessions.flatMap { $0.allPanels() }.compactMap { panel -> AgentInfo? in
+            guard let terminal = panel.terminal, let program = terminal.program else { return nil }
+            let known = CodingAgent.known.first { $0.command == program }
+            guard known != nil || terminal.isReporting else { return nil }
+            let folder = terminal.session.workingDirectory().map { (($0 as NSString).abbreviatingWithTildeInPath as NSString).lastPathComponent } ?? ""
+            return AgentInfo(
+                id: panel.id, program: program, name: known?.name ?? program, folder: folder,
+                activity: terminal.activity, since: terminal.activitySince
+            )
+        }.sorted(by: AgentInfo.order)
+    }
+
     func select(workspace: Int, session: Int) {
         guard workspaces.indices.contains(workspace) else { return }
         let target = workspaces[workspace]
@@ -406,6 +448,161 @@ final class TabHost: NSView {
             session.focus(panel)
         }
         markSeenIfVisible()
+    }
+
+    // MARK: - Command palette
+
+    private var palette: CommandPalette?
+
+    /// Open the palette over the window, or close it if it is open.
+    func togglePalette() {
+        if palette != nil { return closePalette() }
+        let palette = CommandPalette(items: paletteItems())
+        palette.frame = bounds
+        palette.autoresizingMask = [.width, .height]
+        palette.onClose = { [weak self] in self?.closePalette() }
+        addSubview(palette)
+        self.palette = palette
+        palette.layoutSubtreeIfNeeded()
+        palette.focus()
+    }
+
+    private func closePalette() {
+        guard let palette else { return }
+        palette.removeFromSuperview()
+        self.palette = nil
+        if let session = current, let panel = session.focused { session.focus(panel) }
+    }
+
+    /// Everything it can do: go to a pane, run a saved command, choose
+    /// anything from the menus, open a page of Settings, or change theme.
+    private func paletteItems() -> [PaletteItem] {
+        var items: [PaletteItem] = []
+        let here = current?.focused
+        for workspace in workspaces {
+            for session in workspace.sessions {
+                for panel in session.allPanels() where panel !== here {
+                    let terminal = panel.terminal
+                    let program = terminal.map { $0.editor?.program ?? $0.program ?? "zsh" } ?? panel.heading.program
+                    let folder = panel.content.workingDirectory.map { (($0 as NSString).abbreviatingWithTildeInPath as NSString).lastPathComponent } ?? ""
+                    let title = panel.content.title.isEmpty ? folder : panel.content.title
+                    items.append(PaletteItem(
+                        title: title, detail: [workspace.name, folder == title ? "" : folder].filter { !$0.isEmpty }.joined(separator: " · "),
+                        program: program, symbol: program == nil ? "rectangle" : nil,
+                        action: { [weak self, weak session, weak panel] in
+                            if let session, let panel { self?.reveal(panel, in: session) }
+                        }
+                    ))
+                }
+            }
+        }
+        for bookmark in bookmarks {
+            items.append(PaletteItem(title: bookmark.command, detail: "Type in this pane", program: bookmark.program) { [weak self] in
+                self?.run(bookmark.command)
+            })
+        }
+        func walk(_ menu: NSMenu, _ path: String) {
+            for item in menu.items where !item.isSeparatorItem && !item.isHidden {
+                if let sub = item.submenu { walk(sub, menu === NSApp.mainMenu ? sub.title : path); continue }
+                guard let action = item.action, action != #selector(AppDelegate.showPalette(_:)) else { continue }
+                if let validator = item.target as? NSMenuItemValidation, !validator.validateMenuItem(item) { continue }
+                let title = item.title.trimmingCharacters(in: CharacterSet(charactersIn: "…"))
+                items.append(PaletteItem(title: title, detail: path, symbol: "command", shortcut: item.shortcutText) { [weak item] in
+                    guard let item else { return }
+                    NSApp.sendAction(action, to: item.target, from: item)
+                })
+            }
+        }
+        if let menu = NSApp.mainMenu { walk(menu, "") }
+        for page in SettingsPage.allCases {
+            items.append(PaletteItem(title: "Settings: \(page.rawValue)", symbol: "gearshape") {
+                SettingsWindow.shared.show(page: page)
+            })
+        }
+        for scheme in ColorScheme.all where scheme.id != Preferences.colorScheme {
+            items.append(PaletteItem(title: "Theme: \(scheme.name)", symbol: "paintpalette") {
+                Preferences.colorScheme = scheme.id
+            })
+        }
+        return items
+    }
+
+    // MARK: - Undo close
+
+    /// A pane or session that was closed by hand, to bring back.
+    struct Closed {
+        enum Place {
+            /// Split from this pane, the way it was.
+            case beside(String, SplitNodeView.Axis, first: Bool, ratio: CGFloat)
+            /// A session of its own, in this workspace at this place.
+            case session(String, Int)
+        }
+        var node: Layout.Node
+        var earlier: [String: [UInt8]]
+        var place: Place
+    }
+
+    private var closed: [Closed] = []
+    private static let closedKept = 10
+
+    private func keepClosed(_ item: Closed) {
+        closed.append(item)
+        if closed.count > Self.closedKept { closed.removeFirst() }
+    }
+
+    var canReopen: Bool { !closed.isEmpty }
+
+    /// What these panels were, read while their programs still run: where
+    /// each agent's conversation is, and what each screen showed.
+    private func remember(_ panels: [PanelView], as node: () -> Layout.Node?) -> (Layout.Node, [String: [UInt8]])? {
+        var taken = Set(terminals.compactMap { terminal in panels.contains { $0.terminal === terminal } ? nil : terminal.conversation?.id })
+        var earlier: [String: [UInt8]] = [:]
+        for panel in panels {
+            guard let terminal = panel.terminal else { continue }
+            if let pid = terminal.session.foregroundID(), let name = Processes.name(of: pid), Conversation.agents.contains(name) {
+                terminal.conversation = Conversation.of(pid, named: name, taken: taken)
+                if let id = terminal.conversation?.id { taken.insert(id) }
+            }
+            // Back on the main screen, with the modes the program set undone,
+            // so the new shell starts on a clean line under it.
+            if let shown = terminal.ghostty?.sequences(), !shown.isEmpty {
+                earlier[panel.id] = shown + Array("\u{1b}[?1049l\u{1b}[!p\r\n".utf8)
+            }
+        }
+        return node().map { ($0.restarting, earlier) }
+    }
+
+    /// Bring back the last pane or session closed, in its place: the same
+    /// folder, what it showed, and the conversation its agent had open.
+    @discardableResult
+    func reopenClosed() -> Bool {
+        guard let item = closed.popLast() else { return false }
+        switch item.place {
+        case let .beside(id, axis, first, ratio):
+            guard let panel = item.node.build(agents: true, earlier: item.earlier) as? PanelView else { return false }
+            let sessions = workspaces.flatMap(\.sessions)
+            if let session = sessions.first(where: { $0.allPanels().contains { $0.id == id } }),
+               let neighbour = session.allPanels().first(where: { $0.id == id }) {
+                reveal(neighbour, in: session)
+                _ = session.split(neighbour, axis: axis, placing: panel, inFront: first, share: ratio)
+            } else if let session = current {
+                // What it was beside has gone too, so it goes beside you.
+                _ = session.split(axis: .horizontal, placing: panel)
+            } else {
+                addSession(panel, to: activeWorkspace, show: true)
+            }
+        case let .session(name, index):
+            let workspace = workspaces.firstIndex { $0.name == name } ?? activeWorkspace
+            guard workspaces.indices.contains(workspace) else { return false }
+            let session = Session(frame: content.bounds, Layout.Group(root: item.node, focused: nil), agents: true, earlier: item.earlier)
+            adopt(session)
+            let at = min(index, workspaces[workspace].sessions.count)
+            workspaces[workspace].sessions.insert(session, at: at)
+            workspaces[workspace].collapsed = false
+            select(workspace: workspace, session: at)
+        }
+        refresh()
+        return true
     }
 
     // MARK: - Agent status
@@ -457,14 +654,67 @@ final class TabHost: NSView {
         if let current { close(session: current) }
     }
 
+    /// ⌘W: the pane in front, or its session if it is the last one there.
+    func closePaneAsking() {
+        guard let session = current, let panel = session.focused else { return }
+        askToClose([panel]) { [weak session, weak panel] in session?.close(panel) }
+    }
+
+    /// ⇧⌘W: the session in front, with every pane in it.
+    func closeSessionAsking() {
+        guard let session = current else { return }
+        askToClose(session.allPanels()) { [weak self, weak session] in
+            if let session { self?.close(session: session) }
+        }
+    }
+
+    /// Closing stops whatever runs in these panes, and nothing brings that
+    /// back, so say what it is first. A background task's pane goes back to the
+    /// list rather than stopping, and doesn't count.
+    func askToClose(_ panels: [PanelView], then: @escaping () -> Void) {
+        var programs: [String] = []
+        for panel in panels where task(of: panel) == nil {
+            guard let terminal = panel.terminal else { continue }
+            let front = terminal.editor?.program ?? terminal.program
+            for name in [front].compactMap({ $0 }) + terminal.session.backgroundPrograms() where !programs.contains(name) {
+                programs.append(name)
+            }
+        }
+        guard Preferences.asksBeforeClosing, !programs.isEmpty, let window else { return then() }
+
+        let whole = current.map { session in panels.count > 1 || session.allPanels().count == 1 } ?? false
+        let alert = NSAlert()
+        alert.messageText = whole ? "Close this session?" : "Close this pane?"
+        let shown = programs.count > 4 ? programs.prefix(3) + ["\(programs.count - 3) more"] : programs[...]
+        // Claude Code and OpenCode come back in their conversations; nothing
+        // else that was running comes back at all.
+        let resumable = programs.allSatisfy(Conversation.agents.contains)
+        alert.informativeText = "\(ListFormatter.localizedString(byJoining: Array(shown))) \(programs.count == 1 ? "is" : "are") still running, "
+            + "and closing stops \(programs.count == 1 ? "it" : "them"). ⇧⌘T brings the \(whole ? "session" : "pane") back"
+            + (resumable ? ", with the conversation." : ", but not what was running.")
+        alert.addButton(withTitle: "Close")
+        alert.addButton(withTitle: "Cancel")
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Don't ask again"
+        alert.beginSheetModal(for: window) { answer in
+            guard answer == .alertFirstButtonReturn else { return }
+            if alert.suppressionButton?.state == .on { Preferences.asksBeforeClosing = false }
+            then()
+        }
+    }
+
     /// Close one session by identity: a shell can exit in a session that is not
     /// the one on screen.
-    func close(session: Session) {
+    func close(session: Session, byHand: Bool = true) {
         guard
             let workspaceIndex = workspaces.firstIndex(where: { $0.sessions.contains { $0 === session } }),
             let index = workspaces[workspaceIndex].sessions.firstIndex(where: { $0 === session })
         else { return }
         let workspace = workspaces[workspaceIndex]
+        // A task's pane goes back to the background rather than closing.
+        if byHand, !session.allPanels().contains(where: { task(of: $0) != nil }), let kept = remember(session.allPanels(), as: { session.arrangement?.root }) {
+            keepClosed(Closed(node: kept.0, earlier: kept.1, place: .session(workspace.name, index)))
+        }
 
         // Nobody closes the welcome to leave: a terminal is what comes next.
         if workspaces.count == 1, workspace.sessions.count == 1, session.allPanels().allSatisfy({ $0.welcome != nil }) {
@@ -608,6 +858,12 @@ final class TabHost: NSView {
         sidebar.activeWorkspace = activeWorkspace
         sidebar.tasks = tasks.map { TaskInfo(id: $0.panel.id, title: $0.title, command: $0.command, time: $0.time, state: $0.state) }
         sidebar.newVersion = MainActor.assumeIsolated { Updates.shared.available }
+        let agents = self.agents
+        sidebar.agents = agents
+        // The Dock says how many are asking, so you know before you switch.
+        let asking = agents.filter { $0.state == .blocked }.count
+        let badge = asking == 0 ? nil : String(asking)
+        if NSApp.dockTile.badgeLabel != badge { NSApp.dockTile.badgeLabel = badge }
 
         // With the rail closed nothing else on screen says an agent is stuck.
         let others = workspaces.flatMap(\.sessions).filter { $0 !== current } + tasks.compactMap(\.shelf)

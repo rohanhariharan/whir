@@ -10,9 +10,16 @@ final class Session: NSView {
     private(set) var focused: PanelView?
     /// Called when the last panel is asked to close: the tab (or the window)
     /// decides what that means.
-    var onEmpty: (() -> Void)?
+    var onEmpty: ((_ byHand: Bool) -> Void)?
+    /// A panel was closed by hand, so it can be brought back: what it was, the
+    /// panel beside it, how they were split, and whether it was the first half.
+    /// It is called before the panel's program is stopped.
+    var onClosed: ((PanelView, _ beside: String, _ axis: SplitNodeView.Axis, _ first: Bool, _ ratio: CGFloat) -> Void)?
     /// An agent in one of the panels changed state.
     var onActivity: ((TerminalView, _ old: AgentActivity?, _ new: AgentActivity?) -> Void)?
+
+    /// Asked before closing panels by hand: it calls back if they should go.
+    var askBeforeClosing: (([PanelView], @escaping () -> Void) -> Void)?
 
     /// Asked when a panel closes: true if it goes somewhere else instead.
     var putsAway: ((PanelView) -> Bool)?
@@ -31,8 +38,8 @@ final class Session: NSView {
     }
 
     /// One that was here before.
-    init(frame: NSRect, _ group: Layout.Group) {
-        root = group.root.build()
+    init(frame: NSRect, _ group: Layout.Group, agents: Bool = Preferences.reopensAgents, earlier: [String: [UInt8]] = [:]) {
+        root = group.root.build(agents: agents, earlier: earlier)
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = Theme.current.chrome.cgColor
@@ -139,12 +146,14 @@ final class Session: NSView {
             case .splitDown: self.split(panel, axis: .vertical)
             case .detach: self.onDetach?(panel)
             case .zoom: self.toggleZoom(panel)
-            case .close: self.close(panel)
+            case .close:
+                if let ask = self.askBeforeClosing { ask([panel]) { [weak self, weak panel] in if let panel { self?.close(panel) } } }
+                else { self.close(panel) }
             }
         }
         panel.content.onExit = { [weak self, weak panel] in
             guard let self, let panel else { return }
-            self.close(panel)
+            self.close(panel, byHand: false)
         }
         // A click moves the keyboard by itself; the session has to follow, or
         // the next split or close would act on the panel you just left.
@@ -322,7 +331,7 @@ final class Session: NSView {
     @discardableResult
     func split(
         _ target: PanelView? = nil, axis: SplitNodeView.Axis, content: PaneContent? = nil, placing panel: PanelView? = nil,
-        focus takesFocus: Bool = true
+        focus takesFocus: Bool = true, inFront: Bool = false, share: CGFloat = 0.5
     ) -> PanelView? {
         guard let target = target ?? focused else { return nil }
         let fresh = panel ?? PanelView(content ?? TerminalView(directory: target.content.workingDirectory))
@@ -333,8 +342,10 @@ final class Session: NSView {
         // panel and nothing to the new one, then the halves pull apart.
         var made: SplitNodeView?
         keepingKeyboard {
-            let container = SplitNodeView(axis: axis, ratio: 1, first: target, second: fresh)
-            container.restingRatio = 0.5
+            let container = inFront
+                ? SplitNodeView(axis: axis, ratio: 0, first: fresh, second: target)
+                : SplitNodeView(axis: axis, ratio: 1, first: target, second: fresh)
+            container.restingRatio = min(0.92, max(0.08, share))
             container.gutter = 0
             made = container
             if let parent = target.split {
@@ -360,7 +371,7 @@ final class Session: NSView {
 
         Animator.run(duration: 0.32, { [weak self, weak container, weak fresh] t in
             guard let self, let container, let fresh else { return }
-            container.ratio = 1 - (1 - container.restingRatio) * t
+            container.ratio = inFront ? container.restingRatio * t : 1 - (1 - container.restingRatio) * t
             container.gutter = SplitNodeView.restingGutter * min(1, t * 1.8)
             fresh.alphaValue = min(1, t * 2.2)
             let scale = 0.97 + 0.03 * min(1, t * 2.2)
@@ -395,14 +406,19 @@ final class Session: NSView {
 
     // MARK: - Closing
 
-    func close(_ target: PanelView? = nil) {
+    func close(_ target: PanelView? = nil, byHand: Bool = true) {
         guard let target = target ?? focused else { return }
-        guard target.split != nil else {
-            onEmpty?()
+        guard let split = target.split else {
+            onEmpty?(byHand)
             return
         }
+        // What it was and where, read before it goes.
+        let first = split.first === target
+        let neighbour = firstPanel(in: first ? split.second : split.first)
+        let ratio = split.restingRatio, axis = split.axis
         remove(target)
         if putsAway?(target) == true { return }
+        if byHand, let neighbour { onClosed?(target, neighbour.id, axis, first, ratio) }
         target.content.shutDown()
         target.content.removeFromSuperview()
     }

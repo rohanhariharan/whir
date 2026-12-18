@@ -42,13 +42,7 @@ final class BackgroundTask {
 
     /// How long it has run, or ran.
     var time: String {
-        let seconds = max(0, Int((ended ?? Date()).timeIntervalSince(started)))
-        switch seconds {
-        case ..<60: return "\(seconds)s"
-        case ..<3600: return "\(seconds / 60)m"
-        case ..<86400: return "\(seconds / 3600)h \(seconds / 60 % 60)m"
-        default: return "\(seconds / 86400)d \(seconds / 3600 % 24)h"
-        }
+        Elapsed.text((ended ?? Date()).timeIntervalSince(started))
     }
 
     /// Notice whether it has finished, or been started again by hand.
@@ -100,7 +94,7 @@ extension TabHost {
         task.panel.split = nil
         let session = Session(frame: content.bounds, panel: task.panel)
         adopt(session)
-        session.onEmpty = { [weak self, weak task] in if let task { self?.end(task) } }
+        session.onEmpty = { [weak self, weak task] _ in if let task { self?.end(task) } }
         task.shelf = session
         session.layoutSubtreeIfNeeded()
     }
