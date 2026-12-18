@@ -50,6 +50,8 @@ final class TerminalView: NSView, PaneContent {
     /// How the last command ended, if the shell says. Nil once another is sent.
     var exitCode: Int32?
     var commandEnded: Date?
+    /// The conversation of the agent in front, to open again after a restart.
+    var conversation: Conversation?
 
     private var started = false
     private(set) var cellW: CGFloat = 8

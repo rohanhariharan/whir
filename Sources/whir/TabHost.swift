@@ -615,7 +615,26 @@ final class TabHost: NSView {
         railToggle.highlighted = !sidebarVisible && waiting
 
         for panel in current?.allPanels() ?? [] { panel.refreshHeading() }
+        noteConversations()
         saveLayout()
+    }
+
+    private var conversationsNoted = Date.distantPast
+
+    /// Which conversation each agent has open, so a restart can bring it back.
+    /// Every few seconds: it means reading other programs' files.
+    private func noteConversations() {
+        guard Keeping.isOn, Date().timeIntervalSince(conversationsNoted) > 3 else { return }
+        conversationsNoted = Date()
+        var taken = Set<String>()
+        for terminal in terminals {
+            guard let pid = terminal.session.foregroundID(), let name = Processes.name(of: pid), Conversation.agents.contains(name) else {
+                terminal.conversation = nil
+                continue
+            }
+            terminal.conversation = Conversation.of(pid, named: name, taken: taken)
+            if let id = terminal.conversation?.id { taken.insert(id) }
+        }
     }
 
     var dumpFrames: String {

@@ -2,7 +2,8 @@ import AppKit
 
 /// Where everything was, written down as it changes, so that shells which are
 /// still running go back where you left them. It is only a map: a shell that is
-/// running but not on it gets a place anyway, and one that isn't is left out.
+/// running but not on it gets a place anyway. One that ended is left out, and
+/// one that was cut off, by a restart, comes back new, with its agent.
 struct Layout: Codable, Equatable {
     struct Pane: Codable, Equatable {
         enum Kind: String, Codable { case terminal, browser, document, project }
@@ -15,6 +16,8 @@ struct Layout: Codable, Equatable {
         var base: String?
         var editor: String?
         var editing: String?
+        /// The agent in front, and its conversation.
+        var agent: Conversation?
     }
 
     /// A pane, or a split and its two halves.
@@ -73,17 +76,26 @@ struct Layout: Codable, Equatable {
     // MARK: - Going back
 
     /// This, without the shells that have ended, and with those it missed.
-    func keeping(_ running: [String]) -> Layout {
-        var missing = Set(running)
+    /// Those that were `cut` off come back as new shells, except a task's: a
+    /// server is for whoever started it to start again.
+    func keeping(_ running: [String], cut: [String] = []) -> Layout {
+        var missing = Set(running), revivable = Set(cut)
+        let tasked = Set((tasks ?? []).map(\.pane))
         var ids = Set<String>()
         func trim(_ node: Node) -> Node? {
-            if let pane = node.pane {
+            if var pane = node.pane {
                 if pane.kind == .terminal {
                     // Two panes can't share a shell.
-                    guard let shell = pane.shell, missing.remove(shell) != nil else { return nil }
+                    guard let shell = pane.shell else { return nil }
+                    if missing.remove(shell) == nil {
+                        guard revivable.remove(shell) != nil, !tasked.contains(pane.id) else { return nil }
+                        pane.shell = nil
+                    } else {
+                        pane.agent = nil
+                    }
                 }
                 guard ShortID.isOne(pane.id, "p"), ids.insert(pane.id).inserted else { return nil }
-                return node
+                return Node(pane: pane)
             }
             let halves = (node.halves ?? []).compactMap(trim)
             guard halves.count == 2 else { return halves.first }
@@ -134,6 +146,7 @@ extension Layout.Node {
                 pane.folder = terminal.workingDirectory
                 pane.editor = terminal.editor?.program
                 pane.editing = terminal.editor?.file
+                pane.agent = terminal.conversation
             } else if let browser = panel.browser {
                 pane.kind = .browser
                 pane.address = browser.web.url?.absoluteString
@@ -179,8 +192,15 @@ extension Layout.Node {
         let content: PaneContent
         switch pane.kind {
         case .terminal:
-            let terminal = TerminalView(directory: pane.folder, resuming: pane.shell)
-            if let editor = pane.editor, let file = pane.editing { terminal.editor = (editor, file) }
+            // A shell cut off by a restart starts again, and so does its agent,
+            // in the folder it keeps its conversations by.
+            let reopening = pane.shell == nil && Preferences.reopensAgents ? pane.agent.flatMap { agent in
+                agent.command.map { (agent.folder, $0) }
+            } : nil
+            let folder = reopening.map(\.0).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
+            let terminal = TerminalView(directory: folder ?? pane.folder, resuming: pane.shell)
+            if let editor = pane.editor, let file = pane.editing, pane.shell != nil { terminal.editor = (editor, file) }
+            if let command = reopening?.1, folder != nil { terminal.run(command) }
             content = terminal
         case .browser: content = BrowserView(url: pane.address.flatMap(URL.init), directory: pane.folder)
         case .document: content = ReaderView(file: URL(fileURLWithPath: pane.address ?? "/"), directory: pane.folder)

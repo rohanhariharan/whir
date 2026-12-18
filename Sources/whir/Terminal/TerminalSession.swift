@@ -268,6 +268,9 @@ final class TerminalSession {
     /// The program holding the terminal, or nil when the shell itself is in front.
     func foregroundProgram() -> String? { running ? Processes.foreground(of: pid) : nil }
 
+    /// Its number, for looking up what it is doing.
+    func foregroundID() -> pid_t? { running ? Processes.foregroundID(of: pid) : nil }
+
     /// Programs left running behind the shell.
     func backgroundPrograms() -> [String] { running ? Processes.background(of: pid) : [] }
 

@@ -4,6 +4,7 @@ struct BehaviorSettings: View {
     @ObservedObject private var updates = Updates.shared
     @State private var quitting = Preferences.quitting
     @State private var opener = Preferences.fileOpener
+    @State private var reopens = Preferences.reopensAgents
 
     private var status: String {
         if updates.isChecking { return "Checking…" }
@@ -35,10 +36,17 @@ struct BehaviorSettings: View {
                 } label: {
                     SettingLabel(
                         title: "When you quit",
-                        detail: "Terminals you keep carry on without a window, and are here when you open Whir again. Restarting your Mac stops them."
+                        detail: "Terminals you keep carry on without a window, and are here when you open Whir again. Restarting your Mac stops them, and they start again in their folders."
                     )
                 }
                 .onChange(of: quitting) { _, value in Preferences.quitting = value }
+                Toggle(isOn: $reopens) {
+                    SettingLabel(
+                        title: "Reopen agents after a restart",
+                        detail: "Panes come back in their folders, and Claude Code and OpenCode carry on the conversation they had open."
+                    )
+                }
+                .onChange(of: reopens) { _, value in Preferences.reopensAgents = value }
             }
             if let version = updates.version {
                 Section("Updates") {

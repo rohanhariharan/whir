@@ -58,6 +58,13 @@ enum Preferences {
     }
 
     private static let quittingKey = "whir.quitting"
+    private static let reopensAgentsKey = "whir.reopensAgents"
+
+    /// After a restart, agents open their conversations again in new shells.
+    static var reopensAgents: Bool {
+        get { defaults.object(forKey: reopensAgentsKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: reopensAgentsKey) }
+    }
 
     static var quitting: Quitting {
         get { defaults.string(forKey: quittingKey).flatMap(Quitting.init) ?? .ask }

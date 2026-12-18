@@ -12,8 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let theme = Theme.current
         var frame = NSRect(x: 0, y: 0, width: 1240, height: 780)
-        let running = Keeping.isOn ? Keeping.running() : []
-        let before = running.isEmpty ? nil : (Layout.load() ?? Layout(workspaces: [], active: 0)).keeping(running)
+        let (running, cut) = Keeping.isOn ? Keeping.lookAround() : ([], [])
+        let before = running.isEmpty && cut.isEmpty ? nil : (Layout.load() ?? Layout(workspaces: [], active: 0)).keeping(running, cut: cut)
 
         window = MainWindow(
             contentRect: frame,

@@ -286,8 +286,16 @@ terminals carry on without a window, and are back in their places, with
 everything they said meanwhile, when you open Whir again. The same goes for a
 crash, without the question. Settings → Behavior can answer it for good.
 
-With nothing running, or if you choose to stop, everything ends. So does
-restarting your Mac.
+With nothing running, or if you choose to stop, everything ends.
+
+Restarting your Mac stops kept terminals too, but they come back in their places
+and folders, as new shells. A Claude Code or OpenCode that was running opens its
+conversation again: Whir types `claude --resume <id>` or `opencode --session
+<id>` at the new prompt. Every few seconds Whir notes which conversation each
+agent has open, from Claude Code's note on each of its processes and OpenCode's
+database. Two OpenCodes in one folder can only be told apart by time, so they
+may come back in each other's panes. Background tasks don't start again, and an
+agent is reopened once, not again if that fails. Settings → Behavior turns it off.
 
 Each shell belongs to a small process of its own, a keeper, which is the same
 program started as `whir __keep`. It holds the shell and a libghostty-vt copy of
@@ -379,7 +387,9 @@ number, and `Layout` is the same tree, written down to come back to.
 
 - programs reading or writing the clipboard (OSC 52)
 - kitty graphics, ligatures
-- terminals that come back after restarting the Mac, or run on another one
+- terminals that run on another machine
+- reopening programs that report how themselves (OSC 7577), and agents other
+  than Claude Code and OpenCode
 
 ## Licence
 

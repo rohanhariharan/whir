@@ -1,4 +1,5 @@
 import Darwin
+import Foundation
 
 /// What the system knows about a shell, without asking the shell.
 enum Processes {
@@ -13,11 +14,27 @@ enum Processes {
 
     /// The program in front in a shell's terminal. Nil when that is the shell.
     static func foreground(of shell: pid_t) -> String? {
+        foregroundID(of: shell).flatMap(name)
+    }
+
+    /// The same, by number: the leader of the group that has the terminal.
+    static func foregroundID(of shell: pid_t) -> pid_t? {
+        guard let info = info(of: shell) else { return nil }
+        let group = pid_t(bitPattern: info.e_tpgid)
+        return group > 0 && group != shell ? group : nil
+    }
+
+    /// When a program started, to tell it from a later one given the same number.
+    static func started(_ pid: pid_t) -> Date? {
+        guard let info = info(of: pid) else { return nil }
+        return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1_000_000)
+    }
+
+    private static func info(of pid: pid_t) -> proc_bsdinfo? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        guard shell > 0, proc_pidinfo(shell, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
-        let group = pid_t(bitPattern: info.e_tpgid)
-        return group > 0 && group != shell ? name(of: group) : nil
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return info
     }
 
     static func folder(of pid: pid_t) -> String? {

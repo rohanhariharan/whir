@@ -31,16 +31,24 @@ enum Keeping {
     static var layout: URL { beside("layout.json") }
     static func path(of shell: String) -> String { folder.appendingPathComponent(shell).path }
 
-    /// The shells still running from before, clearing away what others left.
-    static func running() -> [String] {
+    /// The shells still running from before, and those that were cut off. A
+    /// keeper takes its socket with it when its shell ends; one stopped from
+    /// outside, as a restart stops everything, leaves it behind. Those are
+    /// cleared away as they are found.
+    static func lookAround() -> (running: [String], cut: [String]) {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        return names.sorted().filter { name in
-            guard isName(name) else { return false }
+        var running: [String] = [], cut: [String] = []
+        for name in names.sorted() where isName(name) {
             // Saying nothing on a connection is how to ask if anyone is there.
-            if let fd = Control.connect(to: path(of: name)) { close(fd); return true }
-            if errno == ECONNREFUSED { unlink(path(of: name)) }
-            return false
+            if let fd = Control.connect(to: path(of: name)) {
+                close(fd)
+                running.append(name)
+            } else if errno == ECONNREFUSED {
+                unlink(path(of: name))
+                cut.append(name)
+            }
         }
+        return (running, cut)
     }
 
     /// Names end up in paths, and the layout they are read from is only a file.

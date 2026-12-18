@@ -58,6 +58,9 @@ def until(question, seconds=8):
 def environment(**more):
     env = {k: v for k, v in os.environ.items() if not k.startswith("WHIR_")}
     env.update(WHIR_SOCKET=SOCKET, WHIR_BACKGROUND="1", WHIR_KEEP="1", SHELL="/bin/zsh", ZDOTDIR=HOME, **more)
+    # Agents' own records, kept apart from yours.
+    env.update(CLAUDE_CONFIG_DIR=os.path.join(HOME, "claude"), XDG_DATA_HOME=os.path.join(HOME, "data"))
+    env["PATH"] = os.path.join(HOME, "bin") + ":" + env.get("PATH", "/usr/bin:/bin")
     return env
 
 
@@ -181,7 +184,8 @@ def direct():
 
 
 def run():
-    open(os.path.join(HOME, ".zshrc"), "w").write("PS1='%% '\n")
+    # Stand-ins for agents come first, ahead of what zsh's own files add.
+    open(os.path.join(HOME, ".zshrc"), "w").write(f"PS1='%% '\npath=({os.path.join(HOME, 'bin')} $path)\n")
     launch()
     check("one shell, one keeper", lambda: same((panes(), len(keepers())), (["p1"], 1)))
     check("only you can reach it", lambda: same([oct(os.stat(p).st_mode & 0o777) for p in [SHELLS, *glob.glob(SHELLS + "/*")]], ["0o700", "0o600"]))
@@ -350,6 +354,8 @@ print("2mgreen\\x1b[0m done", flush=True)
             whir("close", pane)
     time.sleep(0.4)
 
+    restart()
+
     # Leaving on purpose.
     pids = keepers()
     whir("send", panes()[0], "sleep 333 & sleep 444", "--enter")
@@ -377,6 +383,105 @@ print("2mgreen\\x1b[0m done", flush=True)
     whir("close", task)
     whir("send", panes()[0], "exit", "--enter")
     check("the last shell's exit ends it all", lambda: until(lambda: True if app.poll() is not None and not keepers() else "still running"))
+
+
+def restart():
+    """The Mac restarts: the app and every keeper are stopped from outside."""
+    import shutil
+    import sqlite3
+    import uuid
+    # A copy of a system program is stopped by macOS, so the stand-ins are made:
+    # each waits as many seconds as it is told, and takes nothing else.
+    os.makedirs(os.path.join(HOME, "bin"), exist_ok=True)
+    source = script("agent.c", "#include <stdlib.h>\n#include <unistd.h>\nint main(int c, char **v) { int n = c == 2 ? atoi(v[1]) : 0; if (n < 1) return 2; sleep(n); return 0; }\n")
+    subprocess.run(["cc", "-O", source, "-o", os.path.join(HOME, "bin", "claude")], check=True)
+    shutil.copy(os.path.join(HOME, "bin", "claude"), os.path.join(HOME, "bin", "opencode"))
+    project = os.path.realpath(tempfile.mkdtemp(dir=HOME))
+    for pane in panes()[1:]:
+        whir("close", pane)
+    claude_pane = whir("split", "--cwd", project)
+    opencode_pane = whir("split", "--cwd", project)
+    plain = whir("split", "--cwd", "/usr/bin")
+    task = whir("bg", "--", "sleep 666")
+    whir("send", claude_pane, "claude 601", "--enter")
+    whir("send", opencode_pane, "opencode 602", "--enter")
+    pid = lambda n: int(until(lambda: subprocess.run(["pgrep", "-f", f"^{n}$"], capture_output=True, text=True).stdout.split()[0]))  # noqa: E731
+    conversation = str(uuid.uuid4())
+    os.makedirs(os.path.join(HOME, "claude", "sessions"), exist_ok=True)
+    json.dump({"pid": pid("claude 601"), "sessionId": conversation, "cwd": project, "startedAt": time.time() * 1000, "kind": "interactive"},
+              open(os.path.join(HOME, "claude", "sessions", f"{pid('claude 601')}.json"), "w"))
+    os.makedirs(os.path.join(HOME, "data", "opencode"), exist_ok=True)
+    db = sqlite3.connect(os.path.join(HOME, "data", "opencode", "opencode.db"))
+    db.execute("CREATE TABLE session_v2 (id TEXT, directory TEXT, parent_id TEXT, time_archived INTEGER, time_updated INTEGER)")
+    now = int(time.time() * 1000) + 500
+    db.executemany("INSERT INTO session_v2 VALUES (?, ?, ?, NULL, ?)", [
+        ("ses_older0000000000000", project, None, now - 3_600_000),
+        ("ses_theone00000000000000", project, None, now),
+        ("ses_achild000000000000000", project, "ses_theone00000000000000", now + 10),
+        ("ses_elsewhere0000000000", "/tmp", None, now + 20),
+    ])
+    db.commit()
+    db.close()
+
+    def agents():
+        place = json.load(open(LAYOUT))
+        found = {}
+
+        def walk(node):
+            if node.get("pane", {}).get("agent"):
+                found[node["pane"]["id"]] = node["pane"]["agent"]
+            for half in node.get("halves") or []:
+                walk(half)
+        for workspace in place["workspaces"]:
+            for group in workspace["sessions"]:
+                walk(group["root"])
+        return found
+
+    check("an agent's conversation is written down", lambda: until(lambda: same(agents(), {
+        claude_pane: {"agent": "claude", "id": conversation, "folder": project},
+        opencode_pane: {"agent": "opencode", "id": "ses_theone00000000000000", "folder": project},
+    })))
+    before = [pane for pane in panes() if pane != task]
+
+    def restart_now():
+        cut = keepers()
+        app.send_signal(signal.SIGKILL)
+        app.wait(5)
+        for keeper in cut:
+            os.kill(keeper, signal.SIGKILL)
+        until(lambda: same(keepers(), []))
+        launch()
+
+    restart_now()
+    check("after a restart every pane is back", lambda: same(panes(), before))
+    check("  with a new shell in its folder", lambda: until(lambda: True if whir("list", "--json").count(project) >= 2 and "/usr/bin" in whir("list") else whir("list")))
+    check("  but not a task", lambda: same((task in whir("list"), subprocess.run(["pgrep", "-f", "^sleep 666$"], capture_output=True).returncode), (False, 1)))
+    check("Claude Code opens its conversation again", lambda: until(lambda: True if f"claude --resume {conversation}" in whir("read", claude_pane) else whir("read", claude_pane)))
+    check("  and OpenCode its own", lambda: until(lambda: True if "opencode --session ses_theone00000000000000" in whir("read", opencode_pane) else whir("read", opencode_pane)))
+    check("  and a plain shell is just a shell", lambda: True if "--resume" not in whir("read", plain) and "--session" not in whir("read", plain) else whir("read", plain))
+    check("an agent that has gone is forgotten", lambda: until(lambda: same(agents(), {})))
+    restart_now()
+    check("  so nothing is opened twice", lambda: True if whir("read", claude_pane).count("--resume") == 0 else whir("read", claude_pane))
+
+    # A packaged copy keeps its settings under its bundle's name. Whatever was
+    # set there is put back.
+    domain = "dev.ptype.whir" if ".app/Contents/MacOS/" in WHIR else "whir"
+    was = subprocess.run(["defaults", "read", domain, "whir.reopensAgents"], capture_output=True, text=True)
+    subprocess.run(["defaults", "write", domain, "whir.reopensAgents", "-bool", "false"])
+    try:
+        whir("send", claude_pane, "claude 603", "--enter")
+        json.dump({"pid": pid("claude 603"), "sessionId": conversation, "cwd": project, "startedAt": time.time() * 1000},
+                  open(os.path.join(HOME, "claude", "sessions", f"{pid('claude 603')}.json"), "w"))
+        until(lambda: same(list(agents()), [claude_pane]))
+        restart_now()
+        check("with the setting off, the pane comes back without it", lambda: True if claude_pane in panes() and "--resume" not in whir("read", claude_pane) else whir("read", claude_pane))
+    finally:
+        if was.returncode == 0:
+            subprocess.run(["defaults", "write", domain, "whir.reopensAgents", "-bool", was.stdout.strip()])
+        else:
+            subprocess.run(["defaults", "delete", domain, "whir.reopensAgents"])
+    for pane in panes()[1:]:
+        whir("close", pane)
 
 
 try:
