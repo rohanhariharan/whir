@@ -23,14 +23,10 @@ final class GlassView: NSView {
             view.autoresizingMask = [.width, .height]
             addSubview(view)
         }
+        paint()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        paint()
-    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()

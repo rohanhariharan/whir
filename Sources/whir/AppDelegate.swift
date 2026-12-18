@@ -24,6 +24,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.title = "Whir"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
+        // See-through for the glass. Doing this once the content is going in
+        // leaves the title bar, and its buttons, underneath it.
+        window.isOpaque = false
+        window.backgroundColor = .clear
         // An empty toolbar makes the title bar tall enough to hold a row of
         // controls and centres the traffic lights on it.
         window.toolbar = NSToolbar()
