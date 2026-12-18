@@ -117,10 +117,13 @@ extension TabHost {
             if let place = find(pane: task.panel.id) { reveal(place.panel, in: place.session) }
             return
         }
-        guard let session = current, let target = session.focused else { return }
         task.shelf = nil
         task.panel.removeFromSuperview()
         shelf.removeFromSuperview()
+        guard let session = current, let target = session.focused else {
+            addSession(task.panel, to: activeWorkspace, show: true)
+            return
+        }
         let room = session.room(beside: target)
         session.split(room.panel, axis: room.axis, placing: task.panel)
     }
@@ -133,8 +136,6 @@ extension TabHost {
             shelf.tearDown()
             shelf.removeFromSuperview()
         } else if let place = find(pane: task.panel.id) {
-            // Its being the last thing open is no reason to quit.
-            if workspaces.flatMap(\.sessions).count == 1, place.session.allPanels().count == 1 { addSession() }
             place.session.close(place.panel)
         }
         refresh()

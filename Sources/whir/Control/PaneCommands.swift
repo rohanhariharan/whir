@@ -259,12 +259,13 @@ extension CommandRunner {
     }
 
     private func new(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
-        let here = try stage(here(call))
-        let directory = try directory(&arguments, call) ?? here.panel.content.workingDirectory
+        // With every pane closed there is no here, and this opens the first.
+        let here = tabs.current == nil ? nil : try stage(here(call))
+        let directory = try directory(&arguments, call) ?? (here.map { $0.panel.content.workingDirectory } ?? call.request.directory)
         let focus = arguments.flag("--focus")
         let command = arguments.command()
 
-        var workspace = tabs.place(of: here.session)?.workspace ?? tabs.activeWorkspace
+        var workspace = here.flatMap { tabs.place(of: $0.session)?.workspace } ?? tabs.activeWorkspace
         let existing = try arguments.option("--workspace")
         let named = try arguments.option("--new-workspace")
         try arguments.finish()
@@ -491,14 +492,9 @@ extension CommandRunner {
         let place = try arguments.nextPane().map(place) ?? here(call)
         if let word = arguments.next(), word != "panel" { throw CommandError("there is no pane '\(word)'; see `whir list`", status: .usage) }
         try arguments.finish()
-        // By hand this closes the window. As a side effect of tidying up, that
-        // would take every other agent's work with it.
         if let task = tabs.task(of: place.panel) {
             tabs.end(task)
             return Reply()
-        }
-        guard tabs.workspaces.flatMap(\.sessions).flatMap({ $0.allPanels() }).count > 1 else {
-            throw CommandError("\(place.panel.id) is the last pane, and closing it would quit Whir")
         }
         place.session.close(place.panel)
         return Reply()

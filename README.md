@@ -80,14 +80,13 @@ Each panel has its icon and title on top: the title a program gives itself, or
 the folder a shell is in. Point at one for its controls: split right, split
 down, move to a session of its own, expand and close.
 
-A panel closes when its shell exits, wherever it is. The last one closes the
-window.
+A panel closes when its shell exits, wherever it is.
 
 | binding | action |
 |---|---|
 | `⌘D` | split right |
 | `⇧⌘D` | split down |
-| `⌘W` | close the focused panel (the last one closes the window) |
+| `⌘W` | close the focused panel |
 | `⌘⌥←↑→↓` | move focus |
 | `⇧⌘↩`, or double click the title | expand a panel over the others, or put it back |
 | drag the gutter | resize a split |
@@ -136,6 +135,10 @@ colour, including the terminal's 16, is in `Theme.swift`.
 In full screen the empty title bar hides, and comes down with the menu bar when
 you point at the top of the screen, so nothing covers the panes.
 
+With every pane closed the window stays open on a start page: `⌘T` for a new tab,
+`⇧⌘T` for what you closed, or a bookmark, which opens a tab of its own. `⌘W` there
+closes the window.
+
 `⌘K` opens the command palette: type to go to any pane, type a saved command
 into this one, run anything from the menus, open a page of Settings or change
 theme. Return does the top match.
@@ -177,6 +180,26 @@ nothing.
 Needs you, finished and failed each have a sound, set in Settings (`⌘,`). The
 pane you are typing in stays silent.
 
+## Worktrees
+
+`⌥⌘N` starts an agent in a worktree: its own copy of the project, on its own
+branch, so several can work on one project without touching each other's files.
+Choose the agent and name the branch; it starts from the last commit of the branch
+you are on. Copies go in `~/.whir/worktrees/<project>/<branch>`. Files git ignores,
+such as `.env` and `node_modules`, aren't copied.
+
+The list of agents shows each one's branch. In a worktree, `⌥⌘G` shows everything
+done there since it left the branch it came from.
+
+File, Finish Worktree merges it back, deletes it, or both. A merge is tried out of
+sight first, so a conflict is refused with your files untouched. Deleting work that
+is nowhere else asks again and says how much. The branch goes with the copy if Whir
+made it; one of your own is kept.
+
+From a pane: `whir worktree new fix-checkout -- claude`, `whir worktree`,
+`whir worktree merge fix-checkout` and `whir worktree remove fix-checkout`, which
+won't lose work without `--discard` or stop a program that is running there.
+
 ## Background tasks
 
 `whir bg -- npm run dev` runs a command out of sight. It belongs to no pane, so
@@ -215,8 +238,7 @@ guide where Claude Code finds it.
 Whir starts zsh with `shell.zsh`, which loads your own setup and then adds that
 one report.
 
-Nothing a command opens takes the keyboard unless it is given `--focus`, and a
-command won't close the last pane.
+Nothing a command opens takes the keyboard unless it is given `--focus`.
 
 **Who can use it.** The socket, `~/Library/Application Support/whir/control.sock`,
 is readable only by you. Any program running as you can use it, so an agent that

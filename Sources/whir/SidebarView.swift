@@ -331,6 +331,9 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         }
     }
 
+    /// The middle of the first row of bookmarks, for the start page to point at.
+    var bookmarksY: CGFloat { Chrome.barHeight + 6 + (bookmarks.isEmpty ? rowHeight - 2 : tileHeight) / 2 }
+
     private func rect(of target: Target) -> NSRect? {
         targets.first { $0.target == target }?.rect
     }

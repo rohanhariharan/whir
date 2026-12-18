@@ -96,6 +96,29 @@ yours. Use `--quiet` for those.
 If it ends `waiting`, read the question. Answer only what you were trusted to
 decide, and pass anything else on to the person.
 
+## Giving an agent its own copy of the project
+
+Two agents editing the same files get in each other's way. If what you hand over
+changes files, and you or another agent may be changing them too, start it in a
+worktree:
+
+```sh
+pane=$(whir worktree new fix-checkout -- claude)   # a new branch, in its own folder
+whir worktree                            # each one, and what isn't merged yet
+whir worktree merge fix-checkout         # into the branch it came from
+whir worktree remove fix-checkout        # the folder, its branch and its idle panes
+```
+
+Run these from the project. The copy starts from the last commit of the branch
+you are on (`--from` picks another), so commit first if it needs your changes.
+Files git ignores, such as `.env` and `node_modules`, aren't in it: have the agent
+install what it needs. Tell it to commit when it is done, since only commits merge.
+
+A merge that would conflict is refused before it touches anything; have the agent
+merge the base branch into its own, settle it there, and try again. `remove`
+refuses to lose work. Add `--discard` only if the person said to throw it away.
+Merge into the person's branch only if they asked for the result there.
+
 ## Showing a document
 
 When you have written something for the person to read, such as a plan, a report

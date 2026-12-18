@@ -108,6 +108,12 @@ enum Client {
       read <pane> [--lines n | --all]       the screen, or further back
       wait <pane> [--timeout seconds]       until it is done or needs an answer
             --text words  --quiet seconds  --exit
+      worktree new <branch> [-- command]    a copy of the project on its own branch; prints a pane
+            --from branch  --focus
+      worktree                              every copy, and what isn't merged yet
+      worktree merge [branch]               into the branch it came from
+      worktree remove <branch>              if nothing would be lost
+            --discard
       screenshot [pane] [file.png]          prints where it was saved
       focus <pane>|left|right|up|down       move the keyboard
       focus waiting                         go to the next agent that needs an answer

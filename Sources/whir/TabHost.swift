@@ -24,6 +24,8 @@ final class Workspace {
 final class TabHost: NSView {
     let content = NSView()
     private let sidebar = SidebarView()
+    /// In place of the panes while there are none.
+    private let start = StartView()
     private(set) var workspaces: [Workspace] = []
     private(set) var activeWorkspace = 0
     /// Commands running out of sight: see BackgroundTasks.
@@ -36,6 +38,7 @@ final class TabHost: NSView {
     private var bookmarks: [Bookmark] = [] {
         didSet {
             sidebar.bookmarks = bookmarks
+            start.hasBookmarks = !bookmarks.isEmpty
             for panel in welcomes { panel.welcome?.model.bookmarks = bookmarks }
         }
     }
@@ -57,6 +60,10 @@ final class TabHost: NSView {
 
         addSubview(sidebar)
         addSubview(content)
+        start.isHidden = true
+        start.onNewTab = { [weak self] in self?.addSession() }
+        start.onReopen = { [weak self] in self?.reopenClosed() }
+        addSubview(start)
         addSubview(railToggle)
         railToggle.onClick = { [weak self] in self?.toggleSidebar() }
 
@@ -79,7 +86,8 @@ final class TabHost: NSView {
             self.refresh()
         }
         sidebar.onEndEditing = { [weak self] in
-            if let session = self?.current, let panel = session.focused { session.focus(panel) }
+            guard let self else { return }
+            if let session = self.current, let panel = session.focused { session.focus(panel) } else { self.window?.makeFirstResponder(self.start) }
         }
         sidebar.onColor = { [weak self] index, colour in
             guard let self, self.workspaces.indices.contains(index) else { return }
@@ -161,6 +169,8 @@ final class TabHost: NSView {
             width: max(0, bounds.width - left - gap),
             height: max(0, bounds.height - top - gap)
         )
+        start.frame = content.frame
+        start.bookmarksY = railProgress == 1 ? sidebar.bookmarksY - top : nil
 
         for workspace in workspaces {
             for session in workspace.sessions {
@@ -193,8 +203,10 @@ final class TabHost: NSView {
     }
 
     @discardableResult
-    private func addSession(_ first: PanelView, to workspace: Int, show: Bool) -> Session {
+    func addSession(_ first: PanelView, to workspace: Int, show: Bool) -> Session {
         let session = Session(frame: content.bounds, panel: first)
+        // With every pane closed there is no place to keep.
+        let show = show || current == nil
         adopt(session)
         workspaces[workspace].sessions.append(session)
         if show {
@@ -328,7 +340,18 @@ final class TabHost: NSView {
 
     func openProject() {
         guard let session = current, let panel = session.focused else { return }
-        session.openProject(beside: panel)
+        let folder = panel.content.workingDirectory ?? ""
+        // In a worktree, everything the agent there has done; one that is open
+        // already stays as it was left.
+        guard Checkout.of(folder)?.isLinked == true, !session.allPanels().contains(where: { $0.project?.contains(folder) == true }) else {
+            session.openProject(beside: panel)
+            return
+        }
+        Task { @MainActor in
+            let trees = try? await Worktrees.find(in: folder)
+            let tree = try? await trees?.tree(trees?.here ?? folder)
+            session.openProject(beside: panel, changesSince: tree.flatMap { $0.isOurs && !$0.base.isEmpty ? .some($0.base) : nil })
+        }
     }
 
     func addWorkspace() {
@@ -374,6 +397,7 @@ final class TabHost: NSView {
     @discardableResult
     func revealWaiting() -> PanelView? {
         let all = (workspaces.flatMap(\.sessions) + tasks.compactMap(\.shelf)).flatMap { session in session.allPanels().map { (session, $0) } }
+        guard !all.isEmpty else { return nil }
         let here = all.firstIndex { $0.1 === current?.focused } ?? 0
         for step in 1...max(1, all.count) {
             let (session, panel) = all[(here + step) % all.count]
@@ -407,9 +431,15 @@ final class TabHost: NSView {
             guard let terminal = panel.terminal, let program = terminal.program else { return nil }
             let known = CodingAgent.known.first { $0.command == program }
             guard known != nil || terminal.isReporting else { return nil }
-            let folder = terminal.session.workingDirectory().map { (($0 as NSString).abbreviatingWithTildeInPath as NSString).lastPathComponent } ?? ""
+            let path = terminal.session.workingDirectory()
+            var place = path.map { (($0 as NSString).abbreviatingWithTildeInPath as NSString).lastPathComponent } ?? ""
+            if let checkout = path.flatMap(Checkout.of) {
+                // A worktree's folder is named after its branch, so say whose.
+                if checkout.isLinked { place = checkout.project }
+                if !checkout.branch.isEmpty { place += " · " + checkout.branch }
+            }
             return AgentInfo(
-                id: panel.id, program: program, name: known?.name ?? program, folder: folder,
+                id: panel.id, program: program, name: known?.name ?? program, folder: place,
                 activity: terminal.activity, since: terminal.activitySince
             )
         }.sorted(by: AgentInfo.order)
@@ -444,8 +474,12 @@ final class TabHost: NSView {
             }
         }
         refresh()
+        start.isHidden = current != nil
+        start.canReopen = canReopen
         if let session = current, let panel = session.focused ?? session.allPanels().first {
             session.focus(panel)
+        } else {
+            window?.makeFirstResponder(start)
         }
         markSeenIfVisible()
     }
@@ -471,7 +505,7 @@ final class TabHost: NSView {
         guard let palette else { return }
         palette.removeFromSuperview()
         self.palette = nil
-        if let session = current, let panel = session.focused { session.focus(panel) }
+        if let session = current, let panel = session.focused { session.focus(panel) } else { window?.makeFirstResponder(start) }
     }
 
     /// Everything it can do: go to a pane, run a saved command, choose
@@ -497,7 +531,7 @@ final class TabHost: NSView {
             }
         }
         for bookmark in bookmarks {
-            items.append(PaletteItem(title: bookmark.command, detail: "Type in this pane", program: bookmark.program) { [weak self] in
+            items.append(PaletteItem(title: bookmark.command, detail: current == nil ? "Run in a new session" : "Type in this pane", program: bookmark.program) { [weak self] in
                 self?.run(bookmark.command)
             })
         }
@@ -563,10 +597,10 @@ final class TabHost: NSView {
                 terminal.conversation = Conversation.of(pid, named: name, taken: taken)
                 if let id = terminal.conversation?.id { taken.insert(id) }
             }
-            // Back on the main screen, with the modes the program set undone,
-            // so the new shell starts on a clean line under it.
-            if let shown = terminal.ghostty?.sequences(), !shown.isEmpty {
-                earlier[panel.id] = shown + Array("\u{1b}[?1049l\u{1b}[!p\r\n".utf8)
+            // With the modes the program set undone, so the new shell starts
+            // on a clean line under it.
+            if let shown = terminal.ghostty?.mainScreen(), !shown.isEmpty {
+                earlier[panel.id] = shown + Array("\u{1b}[!p\r\n".utf8)
             }
         }
         return node().map { ($0.restarting, earlier) }
@@ -727,20 +761,12 @@ final class TabHost: NSView {
         workspace.sessions.remove(at: index)
 
         if workspace.sessions.isEmpty {
-            if workspaces.count == 1 {
-                if tasks.contains(where: { $0.ended == nil }) {
-                    // Something goes on out of sight, so this asks about it. If
-                    // it comes back, the answer was to stay.
-                    NSApp.terminate(nil)
-                    addSession()
-                    return
+            // The last workspace stays, empty, and the start page shows.
+            if workspaces.count > 1 {
+                workspaces.remove(at: workspaceIndex)
+                if workspaceIndex < activeWorkspace || activeWorkspace == workspaces.count {
+                    activeWorkspace -= 1
                 }
-                window?.close()
-                return
-            }
-            workspaces.remove(at: workspaceIndex)
-            if workspaceIndex < activeWorkspace || activeWorkspace == workspaces.count {
-                activeWorkspace -= 1
             }
         } else if index < workspace.selected || workspace.selected == workspace.sessions.count {
             workspace.selected -= 1
@@ -816,9 +842,13 @@ final class TabHost: NSView {
         saveBookmarks()
     }
 
-    /// In the terminal you are in, or one beside whatever else that is.
+    /// In the terminal you are in, one beside whatever else that is, or a new
+    /// session with nothing open.
     private func run(_ command: String) {
-        guard let session = current, let panel = session.focused else { return }
+        guard let session = current, let panel = session.focused else {
+            addSession()?.focused?.terminal?.run(command)
+            return
+        }
         if let terminal = panel.terminal { return terminal.session.write(command + "\r") }
         let terminal = TerminalView(directory: panel.content.workingDirectory)
         let room = session.room(beside: panel)

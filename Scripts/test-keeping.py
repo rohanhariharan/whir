@@ -377,12 +377,14 @@ print("2mgreen\\x1b[0m done", flush=True)
     time.sleep(1)
     whir("quit", "decide-keep")
     whir("send", "p1", "exit", "--enter")
-    check("a task outlives the last pane", lambda: until(lambda: same((app.poll() is not None, len(keepers())), (True, 1))))
+    check("a task outlives the last pane", lambda: until(lambda: same((app.poll(), len(keepers()), list(panes())), (None, 1, [task]))))
+    leave("keep")
     launch()
     check("  and comes back beside a new one", lambda: same((len(panes()), list(tasks())), (2, [task])))
     whir("close", task)
     whir("send", panes()[0], "exit", "--enter")
-    check("the last shell's exit ends it all", lambda: until(lambda: True if app.poll() is not None and not keepers() else "still running"))
+    check("the last shell's exit leaves the window open", lambda: until(lambda: same((app.poll(), keepers(), panes()), (None, [], []))))
+    leave("stop")
 
 
 def restart():

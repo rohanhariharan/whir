@@ -45,6 +45,7 @@ final class CommandRunner {
         let name = arguments.next() ?? ""
         let call = Call(request: request, client: client)
         if name == "browser" { return try await browser(&arguments, call) }
+        if name == "worktree" { return try await worktree(&arguments, call) }
         if let reply = try await pane(name, &arguments, call) { return reply }
         if let text = try await develop?(request.arguments, request) { return Reply(text: text) }
         throw CommandError("no command called '\(name)'; see `whir help`", status: .usage)
@@ -78,7 +79,7 @@ final class CommandRunner {
     /// came from somewhere else.
     func here(_ call: Call) throws -> Place {
         if let id = call.request.pane, let found = tabs.find(pane: id) { return found }
-        guard let session = tabs.current, let panel = session.focused else { throw CommandError("no pane is open") }
+        guard let session = tabs.current, let panel = session.focused else { throw CommandError("no pane is open; `whir new` opens one") }
         return (session, panel)
     }
 
@@ -86,7 +87,7 @@ final class CommandRunner {
     /// for one it is whatever is on screen.
     func stage(_ place: Place) throws -> Place {
         guard tabs.place(of: place.session) == nil else { return place }
-        guard let session = tabs.current, let panel = session.focused else { throw CommandError("no pane is open") }
+        guard let session = tabs.current, let panel = session.focused else { throw CommandError("no pane is open; `whir new` opens one") }
         return (session, panel)
     }
 

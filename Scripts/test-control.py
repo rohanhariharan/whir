@@ -111,7 +111,7 @@ def main():
     site = f"127.0.0.1:{server.server_port}"
 
     env = {k: v for k, v in os.environ.items() if not k.startswith("WHIR_")}
-    env.update(WHIR_SOCKET=SOCKET, WHIR_BACKGROUND="1", SHELL="/bin/zsh", WHIR_VERSION="0.2", WHIR_UPDATES=f"http://{site}/whir.json", PATH=os.path.join(HOME, "tools") + ":" + env["PATH"])
+    env.update(WHIR_SOCKET=SOCKET, WHIR_BACKGROUND="1", SHELL="/bin/zsh", WHIR_VERSION="0.2", WHIR_WORKTREES=os.path.join(HOME, "trees"), WHIR_UPDATES=f"http://{site}/whir.json", PATH=os.path.join(HOME, "tools") + ":" + env["PATH"])
     fake_gh()
     app = subprocess.Popen([WHIR], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -487,6 +487,102 @@ def projects(site):
     whir("close", pane)
     whir("close", shell)
     whir("focus", "p1")
+
+
+def worktrees():
+    main, trees = os.path.join(HOME, "kiosk"), os.path.join(os.path.realpath(HOME), "trees", "kiosk")
+    os.makedirs(main)
+
+    def git(*words, cwd=main, ok=True):
+        result = subprocess.run(["git", *words], cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20)
+        assert not ok or result.returncode == 0, f"git {words}: {result.stdout}{result.stderr}"
+        return result.stdout.strip()
+
+    def write(text, name="a.txt", root=main):
+        with open(os.path.join(root, name), "w") as file:
+            file.write(text)
+
+    def commit(text, name="a.txt", root=main):
+        write(text, name, root)
+        git("add", "-A", cwd=root)
+        git("commit", "-qm", text.strip()[:20], cwd=root)
+
+    tree = lambda *words, **more: whir("worktree", *words, cwd=more.pop("cwd", main), **more)  # noqa: E731
+    listed = lambda: {t["branch"]: t for t in json.loads(tree("list", "--json"))}  # noqa: E731
+    there = lambda name: os.path.exists(os.path.join(trees, name))  # noqa: E731
+    branches = lambda: git("branch", "--format=%(refname:short)").split()  # noqa: E731
+    git("init", "-qb", "main")
+    for key, value in (("user.name", "Ada"), ("user.email", "ada@example.com"), ("commit.gpgsign", "false")):
+        git("config", key, value)
+    check("a worktree needs a commit to start from", lambda: has(tree("new", "x", status=1), "no commits yet"))
+    commit("one\n")
+    check("and a project", lambda: has(tree("new", "x", cwd=HOME, status=1), "isn't in a git project"))
+    write("mine, not committed\n")
+
+    pane = tree("new", "fix/total", "--", "echo started-in; pwd", pane="p1")
+    folder = os.path.join(trees, "fix-total")
+    whir("wait", pane)
+    check("a worktree opens a pane in it", lambda: has(whir("read", pane), "started-in", "fix-total") and same(panes()[pane]["directory"], folder))
+    check("  without taking the keyboard", lambda: same(panes()[pane]["focused"], False))
+    check("  on its own branch, in its own files", lambda: same((git("branch", "--show-current", cwd=folder), open(folder + "/a.txt").read()), ("fix/total", "one\n")))
+    check("  and leaves yours as they were", lambda: same((git("branch", "--show-current"), open(main + "/a.txt").read()), ("main", "mine, not committed\n")))
+    check("  and is listed", lambda: same({k: listed()["fix/total"][k] for k in ("base", "directory", "panes", "commits", "uncommitted")}, {"base": "main", "directory": folder, "panes": [pane], "commits": 0, "uncommitted": 0}))
+    check("a name that is taken", lambda: has(tree("new", "fix/total", status=1), "already a branch"))
+    check("a name git won't have", lambda: has(tree("new", "a..b", status=1), "can't be called"))
+    check("a start that isn't there", lambda: has(tree("new", "y", "--from", "nope", status=1), "no branch or commit"))
+    check("nothing to merge yet", lambda: has(tree("merge", "fix/total", status=1), "already has everything"))
+
+    # Work that is nowhere else is safe.
+    write("draft\n", "new.txt", folder)
+    check("won't merge what isn't committed", lambda: has(tree("merge", "fix/total", status=1), "1 changed file", "commit first"))
+    check("won't remove it either", lambda: has(tree("remove", "fix/total", status=1), "1 changed file", "--discard"))
+    git("add", "-A", cwd=folder)
+    git("commit", "-qm", "there", cwd=folder)
+    check("won't remove a commit nobody has", lambda: has(tree("remove", "fix/total", status=1), "1 commit ", "--discard"))
+    check("  and everything is still there", lambda: same((there("fix-total"), pane in panes(), "fix/total" in branches()), (True, True, True)))
+
+    second = tree("new", "second", cwd=folder)
+    check("one started from another goes back to the same place", lambda: same((listed()["second"]["base"], os.path.exists(os.path.join(trees, "second", "new.txt"))), ("main", False)))
+    whir("close", second)
+    tree("remove", "second")
+
+    check("merges beside your own changes", lambda: same((tree("merge", cwd=folder), open(main + "/a.txt").read(), os.path.exists(main + "/new.txt")), ("merged 1 commit into main", "mine, not committed\n", True)))
+    check("not from inside it", lambda: has(tree("remove", "fix/total", cwd=folder, status=1), "you are in it") and has(tree("remove", "fix/total", pane=pane, status=1), "you are in it"))
+    whir("send", pane, "sleep 80", "--enter")
+    time.sleep(1)
+    check("not with a program in it", lambda: has(tree("remove", "fix/total", status=1), "sleep is still running", pane))
+    whir("key", pane, "ctrl-c")
+    whir("wait", pane)
+    tree("remove", "fix/total")
+    check("merged, it goes with its branch and its pane", lambda: same((there("fix-total"), "fix/total" in branches(), pane in panes()), (False, False, False)))
+
+    # A conflict is found before anything is touched.
+    git("checkout", "-q", "a.txt")
+    tree("new", "clash")
+    commit("theirs\n", root=os.path.join(trees, "clash"))
+    commit("ours\n")
+    before = git("rev-parse", "HEAD")
+    check("a conflict is refused", lambda: has(tree("merge", "clash", status=1), "conflicts with main"))
+    check("  with your files untouched", lambda: same((git("rev-parse", "HEAD"), git("status", "--porcelain"), open(main + "/a.txt").read()), (before, "", "ours\n")))
+    write("in the way\n", "b.txt")
+    commit("b\n", "b.txt", os.path.join(trees, "clash"))
+    git("reset", "-q", "--hard", "HEAD~1", cwd=os.path.join(trees, "clash"))
+    git("reset", "-q", "--hard", "main", cwd=os.path.join(trees, "clash"))
+    commit("b\n", "b.txt", os.path.join(trees, "clash"))
+    check("a file of yours in the way stops it", lambda: has(tree("merge", "clash", status=1), "b.txt") and same(open(main + "/b.txt").read(), "in the way\n"))
+    for each in listed()["clash"]["panes"]:
+        whir("wait", each)
+    tree("remove", "clash", "--discard")
+    check("thrown away when told to", lambda: same((there("clash"), "clash" in branches()), (False, False)))
+
+    # One that Whir didn't make keeps its branch.
+    own = os.path.join(HOME, "own")
+    git("worktree", "add", "-q", "-b", "release", own)
+    commit("kept\n", "c.txt", own)
+    tree("remove", "release")
+    check("a branch of your own is kept", lambda: same((os.path.exists(own), "release" in branches()), (False, True)))
+    check("the project itself isn't a worktree", lambda: has(tree("remove", "main", status=1, pane="p1"), "you are in it") and has(tree("merge", "main", status=1), "project itself"))
+    check("and nothing is left over", lambda: same((listed(), git("config", "--get-regexp", "whir-base", ok=False)), ({}, "")))
 
 
 def updates(site):
@@ -886,7 +982,18 @@ def run(site):
     background(site)
     documents(site)
     projects(site)
-    check("the last pane stays", lambda: has(whir("close", "p1", status=1), "quit Whir"))
+    worktrees()
+    whir("close", "p1")
+    check("the last pane can close", lambda: same((panes(), "whir" in whir("list")), ({}, True)))
+    check("  leaving nowhere to split", lambda: has(whir("split", status=1), "whir new"))
+    fresh = whir("new", "--cwd", "/usr")
+    check("  until something opens, in front", lambda: same((list(panes()), panes()[fresh]["focused"], panes()[fresh]["directory"]), ([fresh], True, "/usr")))
+    whir("close", fresh)
+    task = whir("bg", "--", "sleep 70")
+    whir("focus", task)
+    check("  or a task is gone to", lambda: same(panes()[task]["focused"], True))
+    whir("close", task)
+    check("  and ending it is no reason to quit", lambda: same(panes(), {}))
     print("pictures:", HOME)
 
 

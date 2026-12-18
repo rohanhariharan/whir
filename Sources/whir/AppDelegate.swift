@@ -214,7 +214,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func closePanel(_ sender: Any?) {
         // ⌘W closes whatever is in front, and that may be Settings.
         if let front = NSApp.keyWindow, front !== window { front.performClose(sender) }
-        else { tabs.closePaneAsking() }
+        else if tabs.current != nil { tabs.closePaneAsking() }
+        // Held down, it stops at the start page rather than going on to quit.
+        else if NSApp.currentEvent?.type != .keyDown || NSApp.currentEvent?.isARepeat == false { window.performClose(sender) }
     }
     @objc private func zoomPanel(_ sender: Any?) {
         if let session = tabs.current, let panel = session.focused { session.toggleZoom(panel) }
@@ -233,16 +235,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func showWelcome(_ sender: Any?) { tabs.showWelcome() }
     @objc private func openBrowser(_ sender: Any?) {
-        guard let session = tabs.current else { return }
+        guard let session = tabs.current else {
+            tabs.addSession(BrowserView(url: nil, directory: nil), to: tabs.activeWorkspace, show: true)
+            return
+        }
         session.split(axis: .horizontal, content: BrowserView(url: nil, directory: session.focused?.content.workingDirectory))
     }
+    @objc private func newWorktree(_ sender: Any?) { tabs.newWorktree() }
+    @objc private func finishWorktree(_ sender: Any?) { tabs.finishWorktree() }
     @objc private func showProject(_ sender: Any?) { tabs.openProject() }
     @objc private func openDocument(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.directoryURL = tabs.current?.focused?.content.workingDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
         panel.beginSheetModal(for: window) { [weak self] answer in
-            guard answer == .OK, let url = panel.url, let session = self?.tabs.current, let focused = session.focused else { return }
-            session.show(file: url, beside: focused)
+            guard answer == .OK, let url = panel.url, let tabs = self?.tabs else { return }
+            if let session = tabs.current, let focused = session.focused {
+                session.show(file: url, beside: focused)
+            } else {
+                tabs.addSession(ReaderView(file: url, directory: url.deletingLastPathComponent().path), to: tabs.activeWorkspace, show: true)
+            }
         }
     }
     @objc private func showAgents(_ sender: Any?) { tabs.showAgents() }
@@ -354,6 +365,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(fileMenu, "Command Palette", #selector(showPalette(_:)), "k")
         add(fileMenu, "New Session", #selector(newTab(_:)), "t")
         add(fileMenu, "New Workspace", #selector(newWorkspace(_:)), "n", [.command, .shift])
+        add(fileMenu, "New Agent in a Worktree…", #selector(newWorktree(_:)), "n", [.command, .option])
+        add(fileMenu, "Finish Worktree…", #selector(finishWorktree(_:)), "")
         add(fileMenu, "Close Session", #selector(closeTab(_:)), "W", [.command, .shift])
         add(fileMenu, "Reopen Closed Pane", #selector(reopenClosed(_:)), "T", [.command, .shift])
         add(fileMenu, "Open File…", #selector(openDocument(_:)), "o")
@@ -462,6 +475,11 @@ extension AppDelegate: NSMenuItemValidation {
             return tabs.current?.focused?.split != nil
         case #selector(detachPanel(_:)): return tabs.current?.focused?.split != nil
         case #selector(reopenClosed(_:)): return tabs.canReopen
+        case #selector(finishWorktree(_:)): return tabs.isInWorktree
+        // With every pane closed there is nothing for these to act on.
+        case #selector(splitRight(_:)), #selector(splitDown(_:)), #selector(newWorktree(_:)), #selector(showProject(_:)), #selector(closeTab(_:)), #selector(nextTab(_:)),
+             #selector(focusLeft(_:)), #selector(focusRight(_:)), #selector(focusUp(_:)), #selector(focusDown(_:)),
+             #selector(find(_:)), #selector(findOlder(_:)), #selector(findNewer(_:)): return tabs.current != nil
         default: return true
         }
     }
