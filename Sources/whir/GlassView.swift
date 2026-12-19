@@ -36,7 +36,7 @@ final class GlassView: NSView {
     private func paint() {
         let theme = Theme.current
         frost.isHidden = isSolid
-        tint.layer?.backgroundColor = theme.chrome.withAlphaComponent(isSolid ? 1 : theme.isDark ? 0.7 : 0.65).cgColor
+        tint.layer?.backgroundColor = theme.chrome.withAlphaComponent(isSolid ? 1 : theme.isDark ? 0.55 : 0.5).cgColor
         guard let window else { return }
         window.isOpaque = isSolid
         window.backgroundColor = isSolid ? theme.chrome : .clear

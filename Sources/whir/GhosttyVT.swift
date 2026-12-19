@@ -11,6 +11,13 @@ final class GhosttyVT {
     private var state: GhosttyRenderState?
     private var rowIterator: GhosttyRenderStateRowIterator?
     private var rowCells: GhosttyRenderStateRowCells?
+    private var imageIterator: GhosttyRenderStateImageIterator?
+    private var images: [GridImage] = []
+    /// What `images` was read from.
+    private var imagesGeneration: UInt64?
+    private var pictures: [UInt64: Picture] = [:]
+    /// Seconds from the last `fill` until an animation's next frame.
+    private(set) var nextFrame: Double?
     private var keyEncoder: GhosttyKeyEncoder?
     private var keyEvent: GhosttyKeyEvent?
     private var mouseEncoder: GhosttyMouseEncoder?
@@ -29,8 +36,27 @@ final class GhosttyVT {
     /// The shell finished a command, and perhaps said with what exit code.
     var onCommandEnd: ((Int32?) -> Void)?
 
+    /// The program asked for the screen to stay as it is while it draws the
+    /// next one (mode 2026), or is done.
+    var onHold: ((Bool) -> Void)?
+    /// The program put something on the clipboard: each form of it, by its type.
+    /// None at all means to clear it. False if none could be used.
+    var onCopy: (([(type: String, data: Data)]) -> Bool)?
+    /// The program asked what is on the clipboard (OSC 52), and waits for an
+    /// answer: see `ClipboardQuestion`.
+    var onClipboardQuestion: ((ClipboardQuestion) -> Void)?
+    /// The text on the clipboard, for a program you have just pasted into.
+    var clipboardText: (() -> String?)?
+    /// The program asked for a notification (OSC 9 or 777).
+    var onNotification: ((_ title: String, _ body: String) -> Void)?
+
+    /// Replies kept back while this is set.
+    private var caught: [UInt8]?
+
     private(set) var cols: Int = 0
     private(set) var rows: Int = 0
+    /// In pixels.
+    fileprivate var cell: (width: UInt32, height: UInt32) = (0, 0)
 
     /// Set when the terminal title changes, so a tab can label itself.
     private(set) var title: String = ""
@@ -40,6 +66,7 @@ final class GhosttyVT {
 
     /// With `saved`, a terminal somebody else wrote down.
     init?(cols: Int, rows: Int, saved: ArraySlice<UInt8>? = nil) {
+        _ = Self.decodesPNG
         if let saved {
             terminal = Self.restore(saved)
         } else if ghostty_terminal_new(nil, &terminal, UInt16(cols), UInt16(rows)) != GHOSTTY_SUCCESS {
@@ -51,6 +78,7 @@ final class GhosttyVT {
             ghostty_render_state_new(nil, &state) == GHOSTTY_SUCCESS,
             ghostty_render_state_row_iterator_new(nil, &rowIterator) == GHOSTTY_SUCCESS,
             ghostty_render_state_row_cells_new(nil, &rowCells) == GHOSTTY_SUCCESS,
+            ghostty_render_state_image_iterator_new(nil, &imageIterator) == GHOSTTY_SUCCESS,
             ghostty_key_encoder_new(nil, &keyEncoder) == GHOSTTY_SUCCESS,
             ghostty_key_event_new(nil, &keyEvent) == GHOSTTY_SUCCESS,
             ghostty_mouse_encoder_new(nil, &mouseEncoder) == GHOSTTY_SUCCESS,
@@ -64,6 +92,7 @@ final class GhosttyVT {
         // The library keeps about a page of history unless told otherwise.
         var history = 32 * 1024 * 1024
         ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &history)
+        allowImages()
 
         // The pty replies are the difference between a terminal that answers
         // "where is the cursor" and one that answers nothing at all.
@@ -81,6 +110,7 @@ final class GhosttyVT {
         if let mouseEncoder { ghostty_mouse_encoder_free(mouseEncoder) }
         if let keyEvent { ghostty_key_event_free(keyEvent) }
         if let keyEncoder { ghostty_key_encoder_free(keyEncoder) }
+        if let imageIterator { ghostty_render_state_image_iterator_free(imageIterator) }
         if let rowCells { ghostty_render_state_row_cells_free(rowCells) }
         if let rowIterator { ghostty_render_state_row_iterator_free(rowIterator) }
         if let state { ghostty_render_state_free(state) }
@@ -123,6 +153,7 @@ final class GhosttyVT {
         ghostty_terminal_resize(terminal, UInt16(cols), UInt16(rows), cellWidth, cellHeight)
         self.cols = cols
         self.rows = rows
+        cell = (cellWidth, cellHeight)
     }
 
     // MARK: - Reading the grid
@@ -131,7 +162,8 @@ final class GhosttyVT {
     /// comes from the render state: codepoints, resolved colours and the
     /// attribute flags.
     func fill(_ snapshot: inout GridSnapshot) {
-        guard let terminal, let state, let rowIterator, let rowCells else { return }
+        guard let terminal, let state, let rowIterator, let rowCells, let imageIterator else { return }
+        nextFrame = advanceAnimations()
         guard ghostty_render_state_update(state, terminal) == GHOSTTY_SUCCESS else { return }
 
         var value: UInt16 = 0
@@ -143,6 +175,14 @@ final class GhosttyVT {
         }
 
         snapshot.reset(cols: cols, rows: rows)
+
+        var generation: UInt64 = 0
+        ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_IMAGE_PLACEMENTS_GENERATION, &generation)
+        if generation != imagesGeneration {
+            imagesGeneration = generation
+            images = images(in: state, iterator: imageIterator, known: &pictures)
+        }
+        snapshot.images = images
 
         var visible = true
         // Scrolled back far enough, the cursor is not on screen at all.
@@ -211,7 +251,7 @@ final class GhosttyVT {
                     == GHOSTTY_SUCCESS {
                     var codepoint: UInt32 = 32
                     if ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CODEPOINT, &codepoint) == GHOSTTY_SUCCESS,
-                       codepoint != 0 {
+                       codepoint != 0, codepoint != Self.placeholder {
                         cell.codepoint = codepoint
                     }
                     var wide = 0
@@ -232,7 +272,8 @@ final class GhosttyVT {
                     cell.italic = flags & (1 << 1) != 0
                     cell.faint = flags & (1 << 2) != 0
                     cell.inverse = flags & (1 << 4) != 0
-                    cell.underline = (flags >> 8) & 0x7 != 0
+                    cell.underline = GridCell.Underline(rawValue: UInt8((flags >> 8) & 0x7)) ?? .single
+                    if cell.underline != .none, let color = color(of: style.underline_color) { cell.underlineColor = color }
                 }
 
                 var fg = GhosttyColorRgb(r: 0, g: 0, b: 0)
@@ -267,6 +308,20 @@ final class GhosttyVT {
         }
         debugStats = "rows=\(rowsSeen) cells=\(cellsSeen) text=\(textCells) failures=\(failures)"
         _ = failures
+    }
+
+    /// A colour chosen apart from the text's, or nil.
+    private func color(of style: GhosttyStyleColor) -> SIMD4<Float>? {
+        var rgb = style.value.rgb
+        switch Int(style.tag) {
+        case Int(GHOSTTY_STYLE_COLOR_RGB.rawValue): break
+        case Int(GHOSTTY_STYLE_COLOR_PALETTE.rawValue):
+            var palette = [GhosttyColorRgb](repeating: GhosttyColorRgb(r: 0, g: 0, b: 0), count: 256)
+            guard ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_COLOR_PALETTE, &palette) == GHOSTTY_SUCCESS else { return nil }
+            rgb = palette[Int(style.value.palette)]
+        default: return nil
+        }
+        return SIMD4(Float(rgb.r) / 255, Float(rgb.g) / 255, Float(rgb.b) / 255, 1)
     }
 
     /// The whole text of the cell being read, when it is several codepoints.
@@ -409,8 +464,70 @@ final class GhosttyVT {
             GHOSTTY_TERMINAL_OPT_TITLE_CHANGED,
             unsafeBitCast(ghosttyTitleCallback, to: UnsafeRawPointer.self)
         )
+        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SIZE, unsafeBitCast(ghosttySizeCallback, to: UnsafeRawPointer.self))
+        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_RENDER_HOLD, unsafeBitCast(ghosttyHoldCallback, to: UnsafeRawPointer.self))
+        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, unsafeBitCast(ghosttyCopyCallback, to: UnsafeRawPointer.self))
+        ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ, unsafeBitCast(ghosttyClipboardCallback, to: UnsafeRawPointer.self))
+        ghostty_terminal_set(
+            terminal, GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, unsafeBitCast(ghosttyNotificationCallback, to: UnsafeRawPointer.self)
+        )
     }
 
+    fileprivate func reply(_ bytes: ArraySlice<UInt8>) {
+        if caught == nil { onWritePty?(bytes) } else { caught?.append(contentsOf: bytes) }
+    }
+
+    /// The library wants its answer before it reads another byte, and a person
+    /// takes longer than that. So it is told no, what it would have said to the
+    /// program is kept back, and the program hears once you have decided.
+    fileprivate func asked(_ read: UnsafePointer<GhosttyClipboardRead>) {
+        let request = read.pointee
+        func answer(_ result: GhosttyClipboardReadResult, _ text: String? = nil) {
+            let type = Array("text/plain".utf8), bytes = Array((text ?? "").utf8)
+            type.withUnsafeBufferPointer { type in
+                bytes.withUnsafeBufferPointer { bytes in
+                    var mime = GhosttyString(ptr: type.baseAddress, len: type.count)
+                    var content = GhosttyClipboardContent(mime: mime, data: GhosttyString(ptr: bytes.baseAddress, len: bytes.count))
+                    withUnsafePointer(to: &mime) { mime in
+                        withUnsafePointer(to: &content) { content in
+                            var reply = GhosttyClipboardReadReply()
+                            reply.size = MemoryLayout<GhosttyClipboardReadReply>.size
+                            reply.result = result
+                            if text != nil { (reply.contents, reply.contents_len, reply.available, reply.available_len) = (content, 1, mime, 1) }
+                            request.reply(read, &reply)
+                        }
+                    }
+                }
+            }
+        }
+        // You have just pasted, or it only asks what kinds of thing are there.
+        if request.granted || (request.list && request.mimes_len == 0) { return answer(GHOSTTY_CLIPBOARD_READ_RESULT_SUCCESS, clipboardText?()) }
+
+        caught = []
+        answer(GHOSTTY_CLIPBOARD_READ_RESULT_DENIED)
+        let refusal = caught ?? []
+        caught = nil
+        if let question = ClipboardQuestion(refusal: refusal), let onClipboardQuestion { onClipboardQuestion(question) }
+        else if !refusal.isEmpty { onWritePty?(refusal[...]) }
+    }
+}
+
+/// A program waiting to hear what is on the clipboard.
+struct ClipboardQuestion {
+    /// What it hears if the answer is no: an empty clipboard.
+    let refusal: [UInt8]
+    private let end: Int
+
+    /// Nil for any other protocol, where a no is all there is to say.
+    init?(refusal: [UInt8]) {
+        guard refusal.starts(with: Array("\u{1b}]52;".utf8)), let end = refusal.dropFirst().firstIndex(where: { $0 == 0x07 || $0 == 0x1b }) else { return nil }
+        self.refusal = refusal
+        self.end = end
+    }
+
+    func answer(_ text: String) -> [UInt8] {
+        Array(refusal[..<end]) + Array(Data(text.utf8).base64EncodedString().utf8) + Array(refusal[end...])
+    }
 }
 
 /// Trampoline: libghostty hands the reply bytes back to whichever terminal
@@ -420,7 +537,59 @@ private let ghosttyWritePtyCallback: @convention(c) (
 ) -> Void = { _, userdata, data, length in
     guard let userdata, let data, length > 0 else { return }
     let object = Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue()
-    object.onWritePty?(ArraySlice(UnsafeBufferPointer(start: data, count: length)))
+    object.reply(ArraySlice(UnsafeBufferPointer(start: data, count: length)))
+}
+
+private func bytes(of string: GhosttyString) -> Data {
+    guard let start = string.ptr, string.len > 0 else { return Data() }
+    return Data(bytes: start, count: string.len)
+}
+
+/// A program asked how big the terminal or one of its cells is, in pixels.
+private let ghosttySizeCallback: @convention(c) (
+    GhosttyTerminal?, UnsafeMutableRawPointer?, UnsafeMutablePointer<GhosttySizeReportSize>?
+) -> Bool = { _, userdata, size in
+    guard let userdata, let size else { return false }
+    let object = Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue()
+    guard object.cell.width > 0, object.cell.height > 0 else { return false }
+    size.pointee = GhosttySizeReportSize(
+        rows: UInt16(clamping: object.rows), columns: UInt16(clamping: object.cols),
+        cell_width: object.cell.width, cell_height: object.cell.height
+    )
+    return true
+}
+
+private let ghosttyHoldCallback: @convention(c) (GhosttyTerminal?, UnsafeMutableRawPointer?, Bool) -> Void = { _, userdata, held in
+    guard let userdata else { return }
+    Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue().onHold?(held)
+}
+
+private let ghosttyCopyCallback: @convention(c) (
+    GhosttyTerminal?, UnsafeMutableRawPointer?, UnsafePointer<GhosttyClipboardWrite>?
+) -> Void = { _, userdata, write in
+    guard let userdata, let write else { return }
+    let object = Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue()
+    let contents = UnsafeBufferPointer(start: write.pointee.contents, count: write.pointee.contents_len)
+        .map { (type: String(decoding: bytes(of: $0.mime), as: UTF8.self), data: bytes(of: $0.data)) }
+    var reply = GhosttyClipboardWriteReply()
+    reply.size = MemoryLayout<GhosttyClipboardWriteReply>.size
+    reply.result = object.onCopy?(contents) == true ? GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS : GHOSTTY_CLIPBOARD_WRITE_RESULT_UNSUPPORTED
+    write.pointee.reply(write, &reply)
+}
+
+private let ghosttyClipboardCallback: @convention(c) (
+    GhosttyTerminal?, UnsafeMutableRawPointer?, UnsafePointer<GhosttyClipboardRead>?
+) -> Void = { _, userdata, read in
+    guard let userdata, let read else { return }
+    Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue().asked(read)
+}
+
+private let ghosttyNotificationCallback: @convention(c) (
+    GhosttyTerminal?, UnsafeMutableRawPointer?, UnsafePointer<GhosttyTerminalDesktopNotification>?
+) -> Void = { _, userdata, note in
+    guard let userdata, let note = note?.pointee else { return }
+    Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue()
+        .onNotification?(String(decoding: bytes(of: note.title), as: UTF8.self), String(decoding: bytes(of: note.body), as: UTF8.self))
 }
 
 private let ghosttyStatusCallback: @convention(c) (

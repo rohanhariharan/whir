@@ -6,6 +6,7 @@ struct BehaviorSettings: View {
     @State private var opener = Preferences.fileOpener
     @State private var reopens = Preferences.reopensAgents
     @State private var asksBeforeClosing = Preferences.asksBeforeClosing
+    @State private var clipboard = Preferences.clipboardReading
 
     private var status: String {
         if updates.isChecking { return "Checking…" }
@@ -55,6 +56,16 @@ struct BehaviorSettings: View {
                     )
                 }
                 .onChange(of: asksBeforeClosing) { _, value in Preferences.asksBeforeClosing = value }
+                Picker(selection: $clipboard) {
+                    Text("Ask").tag(Preferences.ClipboardReading.ask)
+                    Text("Don’t allow").tag(Preferences.ClipboardReading.never)
+                } label: {
+                    SettingLabel(
+                        title: "When a program reads your clipboard",
+                        detail: "Editors can ask for what you copied, even over SSH. Copying to your clipboard never asks."
+                    )
+                }
+                .onChange(of: clipboard) { _, value in Preferences.clipboardReading = value }
             }
             if let version = updates.version {
                 Section("Updates") {

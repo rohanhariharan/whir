@@ -19,6 +19,7 @@ final class GlyphAtlas {
     private let regular: CTFont
     private let bold: CTFont
     private let shapes: CTFont
+    let ligatures: Ligatures
     private let context: CGContext
     private let rowBytes: Int
 
@@ -40,6 +41,8 @@ final class GlyphAtlas {
         var wide: Bool
         /// Set when the cell holds more than `scalar` alone.
         var cluster: String?
+        /// Set when the cell shows its part of a ligature.
+        var ligature: [Ligatures.Piece]?
     }
 
     init?(device: MTLDevice, font: NSFont, boldFont: NSFont, cellW: CGFloat, cellH: CGFloat, scale: CGFloat) {
@@ -48,6 +51,7 @@ final class GlyphAtlas {
         self.regular = font as CTFont
         self.bold = boldFont as CTFont
         self.shapes = Fonts.mono(size: font.pointSize) as CTFont
+        self.ligatures = Ligatures(regular: font as CTFont, bold: boldFont as CTFont)
         self.ascent = CTFontGetAscent(font as CTFont)
         self.descent = CTFontGetDescent(font as CTFont)
 
@@ -158,9 +162,13 @@ final class GlyphAtlas {
     /// pixel larger than the cell on each side so linear sampling never clips an
     /// edge.
     func uv(
-        for scalar: Unicode.Scalar, bold: Bool, italic: Bool, wide: Bool, cluster: String? = nil
+        for scalar: Unicode.Scalar, bold: Bool, italic: Bool, wide: Bool, cluster: String? = nil,
+        ligature: [Ligatures.Piece]? = nil
     ) -> SIMD4<Float> {
-        let key = Key(scalar: scalar.value, bold: bold, italic: italic, wide: wide, cluster: cluster)
+        let key = Key(
+            scalar: ligature == nil ? scalar.value : 0, bold: bold, italic: italic, wide: wide,
+            cluster: cluster, ligature: ligature
+        )
         if let cached = cache[key] { return cached }
 
         let slotW = (wide ? cellW * 2 : cellW) + 2
@@ -195,7 +203,8 @@ final class GlyphAtlas {
         context.textMatrix = .identity
         context.textPosition = .zero
         let font = bold ? self.bold : regular
-        if let cluster { draw(cluster, font: font, italic: italic, width: CGFloat(slotW - 2)) }
+        if let ligature { draw(ligature, font: font, italic: italic) }
+        else if let cluster { draw(cluster, font: font, italic: italic, width: CGFloat(slotW - 2)) }
         else { draw(scalar, font: font, italic: italic, width: CGFloat(slotW - 2)) }
         context.restoreGState()
         upload(x: x, y: y, width: slotW, height: slotH)
@@ -229,6 +238,24 @@ final class GlyphAtlas {
         if italic { context.concatenate(Self.slant) }
         context.textPosition = .zero
         CTLineDraw(line, context)
+    }
+
+    /// The part of a ligature that falls in one cell. Its glyphs are widened to
+    /// the cell, which is snapped to whole pixels, so that the parts meet.
+    private func draw(_ pieces: [Ligatures.Piece], font: CTFont, italic: Bool) {
+        context.translateBy(x: 0, y: ((CGFloat(cellH) - ascent - descent) / 2 + descent).rounded())
+        if italic { context.concatenate(Self.slant) }
+        for piece in pieces {
+            var glyphs = [piece.glyph]
+            var advance = CGSize.zero
+            CTFontGetAdvancesForGlyphs(font, .horizontal, &glyphs, &advance, 1)
+            context.saveGState()
+            context.translateBy(x: CGFloat(piece.offset) * CGFloat(cellW), y: 0)
+            let cells = (advance.width / ligatures.advance).rounded()
+            if cells > 0 { context.scaleBy(x: cells * CGFloat(cellW) / advance.width, y: 1) }
+            CTFontDrawGlyphs(font, glyphs, [.zero], 1, context)
+            context.restoreGState()
+        }
     }
 
     private func draw(_ scalar: Unicode.Scalar, font: CTFont, italic: Bool, width: CGFloat) {
@@ -274,7 +301,7 @@ final class GlyphAtlas {
         CTFontDrawGlyphs(fallback, [glyph], [.zero], 1, context)
     }
 
-    private static let slant = CGAffineTransform(a: 1, b: 0, c: 0.2, d: 1, tx: 0, ty: 0)
+    static let slant = CGAffineTransform(a: 1, b: 0, c: 0.2, d: 1, tx: 0, ty: 0)
 
     private static func glyph(for text: String, in font: CTFont) -> CGGlyph? {
         var utf16 = Array(text.utf16)
@@ -292,6 +319,7 @@ final class MetalSurface {
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
+    private let imagePipeline: MTLRenderPipelineState
     /// Three buffers, so the frame being written never lands on one the GPU is
     /// still reading. A single buffer here produces exactly the kind of
     /// transient tearing you see as streaks under a fast TUI.
@@ -300,6 +328,19 @@ final class MetalSurface {
     private var capacities: [Int] = [0, 0, 0]
     private var frameIndex = 0
     private var floats: [Float] = []
+    /// Behind the text, and behind any image that goes between the two.
+    private var backgrounds: [Float] = []
+    private var images: [PlacedImage] = []
+    /// The grid. Images may reach past it, and are cut off there.
+    private var grid = CGRect.zero
+
+    private struct PlacedImage {
+        var picture: Picture
+        var layer: GridImage.Layer
+        /// The same twelve numbers as any other quad.
+        var floats: [Float]
+        var texture: MTLTexture?
+    }
 
     private(set) var atlas: GlyphAtlas?
 
@@ -357,18 +398,32 @@ final class MetalSurface {
                                       texture2d<float> atlas [[texture(0)]]) {
             constexpr sampler s(filter::linear, address::clamp_to_edge);
             float coverage = atlas.sample(s, in.uv).r;
+            if (in.uv.x >= 1.5) {
+                // A wavy underline: how far this pixel is from the line.
+                float off = in.uv.y - (0.5 + 0.3 * cos(in.uv.x * 2.0 * M_PI_F));
+                float pixel = max(length(float2(dfdx(off), dfdy(off))), 1e-4);
+                float thick = 0.25 / max(abs(dfdy(in.uv.y)), 1e-4);
+                return float4(in.color.rgb, in.color.a * saturate(thick * 0.5 + 0.5 - abs(off) / pixel));
+            }
             // Blending happens in sRGB, where dark text on a light page comes
             // out thinner than light text on a dark one. Even them up.
             float luma = dot(in.color.rgb, float3(0.2126, 0.7152, 0.0722));
             coverage = pow(coverage, mix(0.72, 1.0, luma));
             return float4(in.color.rgb, in.color.a * coverage);
         }
+
+        fragment float4 image_main(Varyings in [[stage_in]],
+                                   texture2d<float> image [[texture(0)]]) {
+            constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
+            return image.sample(s, in.uv);
+        }
         """
 
         guard
             let library = try? device.makeLibrary(source: source, options: nil),
             let vertex = library.makeFunction(name: "vertex_main"),
-            let fragment = library.makeFunction(name: "fragment_main")
+            let fragment = library.makeFunction(name: "fragment_main"),
+            let image = library.makeFunction(name: "image_main")
         else { return nil }
 
         let descriptor = MTLRenderPipelineDescriptor()
@@ -389,6 +444,13 @@ final class MetalSurface {
             return nil
         }
         self.pipeline = pipeline
+
+        // An image's colours come already multiplied by their alpha.
+        descriptor.fragmentFunction = image
+        attachment.sourceRGBBlendFactor = .one
+        attachment.sourceAlphaBlendFactor = .one
+        guard let imagePipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
+        self.imagePipeline = imagePipeline
     }
 
     func rebuildAtlas(font: NSFont, boldFont: NSFont, cellW: CGFloat, cellH: CGFloat, scale: CGFloat) {
@@ -401,6 +463,15 @@ final class MetalSurface {
     private func instance(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat,
                           _ uv: SIMD4<Float>, _ color: SIMD4<Float>) {
         floats.append(contentsOf: [
+            Float(x), Float(y), Float(w), Float(h),
+            uv.x, uv.y, uv.z, uv.w,
+            color.x, color.y, color.z, color.w,
+        ])
+    }
+
+    private func background(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat,
+                            _ uv: SIMD4<Float>, _ color: SIMD4<Float>) {
+        backgrounds.append(contentsOf: [
             Float(x), Float(y), Float(w), Float(h),
             uv.x, uv.y, uv.z, uv.w,
             color.x, color.y, color.z, color.w,
@@ -427,11 +498,23 @@ final class MetalSurface {
         guard let atlas else { return }
         let scale = metrics.scale
         floats.removeAll(keepingCapacity: true)
+        backgrounds.removeAll(keepingCapacity: true)
 
         let cellW = metrics.cellW * scale
         let cellH = metrics.cellH * scale
         let padX = metrics.padX * scale
         let padY = metrics.padY * scale
+
+        grid = CGRect(x: padX, y: padY, width: cellW * CGFloat(snapshot.cols), height: cellH * CGFloat(snapshot.rows))
+        images = snapshot.images.map { image in
+            PlacedImage(picture: image.picture, layer: image.layer, floats: [
+                Float(padX + CGFloat(image.column) * cellW) + image.offset.x,
+                Float(padY + CGFloat(image.row) * cellH) + image.offset.y,
+                image.size.x, image.size.y,
+                image.source.x, image.source.y, image.source.z, image.source.w,
+                1, 1, 1, 1,
+            ])
+        }
 
         let white = atlas.whiteUV
         let ink = theme.ink.simd
@@ -442,9 +525,12 @@ final class MetalSurface {
         let currentMatch = theme.currentMatch.simd
         let onCurrentMatch = Palette.hex(0x1c1c1e).simd
         let plainInk = ink
+        let joins = Preferences.ligatures
+        let texel = 1 / Float(GlyphAtlas.size)
 
         for row in 0..<snapshot.rows {
             let y = padY + CGFloat(row) * cellH
+            let joined = joins ? atlas.ligatures.parts(in: snapshot, row: row) : [:]
             for column in 0..<snapshot.cols {
                 let cell = snapshot[column, row]
                 if cell.continuation { continue }
@@ -471,11 +557,11 @@ final class MetalSurface {
                 if cell.selected { highlight = (selection, plainInk) }
 
                 if let highlight {
-                    instance(x, y, width, cellH, white, highlight.fill)
+                    background(x, y, width, cellH, white, highlight.fill)
                 } else if cell.inverse {
-                    instance(x, y, width, cellH, white, hasForeground ? cell.fg : ink)
+                    background(x, y, width, cellH, white, hasForeground ? cell.fg : ink)
                 } else if hasBackground {
-                    instance(x, y, width, cellH, white, cell.bg)
+                    background(x, y, width, cellH, white, cell.bg)
                 }
 
                 let textColor = highlight?.text ?? (cell.inverse
@@ -495,7 +581,17 @@ final class MetalSurface {
                         continue
                     }
 
-                    if let scalar = Unicode.Scalar(cell.codepoint) {
+                    if let part = joined[column] {
+                        var uv = atlas.uv(
+                            for: " ", bold: cell.bold, italic: cell.italic, wide: false, ligature: part.pieces
+                        )
+                        // Inside a ligature the parts meet edge to edge. If the
+                        // borders overlapped, soft edges would be drawn twice.
+                        let left: CGFloat = part.isFirst ? 1 : 0, right: CGFloat = part.isLast ? 1 : 0
+                        if !part.isFirst { uv.x += texel }
+                        if !part.isLast { uv.z -= texel }
+                        instance(x - left, y - 1, width + left + right, cellH + 2, uv, color)
+                    } else if let scalar = Unicode.Scalar(cell.codepoint) {
                         let uv = atlas.uv(
                             for: scalar, bold: cell.bold, italic: cell.italic, wide: cell.wide,
                             cluster: snapshot.cluster(column, row)
@@ -504,8 +600,9 @@ final class MetalSurface {
                     }
                 }
 
-                if cell.underline {
-                    instance(x, y + cellH - 2 * scale, width, max(1, scale.rounded()), white, textColor)
+                if cell.underline != .none {
+                    let color = cell.underlineColor.w > 0 && highlight == nil ? cell.underlineColor : textColor
+                    drawUnderline(cell.underline, x: x, bottom: y + cellH, width: width, cellW: cellW, scale: scale, white: white, color: color)
                 }
             }
         }
@@ -539,7 +636,42 @@ final class MetalSurface {
                 instance(x + width - line, y + line, line, cellH - line * 2, white, accent)
             }
         }
+        floats.insert(contentsOf: backgrounds, at: 0)
+    }
 
+    /// Before anything is drawn, since making the smaller copies is a pass of
+    /// its own.
+    private func prepareImages(using command: MTLCommandBuffer) {
+        for index in images.indices { images[index].texture = images[index].picture.texture(on: device, using: command) }
+    }
+
+    /// Every pattern repeats once a cell, so a long one has no seams.
+    private func drawUnderline(
+        _ style: GridCell.Underline, x: CGFloat, bottom: CGFloat, width: CGFloat, cellW: CGFloat, scale: CGFloat,
+        white: SIMD4<Float>, color: SIMD4<Float>
+    ) {
+        let line = max(1, scale.rounded()), y = bottom - 2 * scale
+        switch style {
+        case .none: break
+        case .single: instance(x, y, width, line, white, color)
+        case .double:
+            instance(x, y - line, width, line, white, color)
+            instance(x, y + line, width, line, white, color)
+        case .curly:
+            // Past 2 the shader draws a wave: a cell across for each unit.
+            let height = line * 4
+            instance(x, bottom - height, width, height, SIMD4(2, 0, 2 + Float((width / cellW).rounded()), 1), color)
+        case .dotted:
+            let count = max(1, (width / (line * 2)).rounded(.down)), step = width / count
+            for index in 0..<Int(count) { instance((x + CGFloat(index) * step).rounded(), y, line, line, white, color) }
+        case .dashed:
+            // Half a gap at each end, so dashes run on from cell to cell.
+            for cell in 0..<Int((width / cellW).rounded()) {
+                let start = x + CGFloat(cell) * cellW, third = (cellW / 3).rounded()
+                instance(start, y, third, line, white, color)
+                instance(start + cellW - third, y, third, line, white, color)
+            }
+        }
     }
 
     /// Whichever of the theme's two ends stands out on `background`, preferring
@@ -592,7 +724,7 @@ final class MetalSurface {
     }
 
     private func present(width: Float, height: Float, pane: SIMD4<Float>, drawable: CAMetalLayer) {
-        guard !floats.isEmpty else {
+        guard !floats.isEmpty || !images.isEmpty else {
             clear(drawable: drawable, color: pane, scale: 1, bounds: .zero)
             return
         }
@@ -632,6 +764,7 @@ final class MetalSurface {
         pass.colorAttachments[0].clearColor = pane.mtlClearColor
 
         atlas?.flush(using: command, device: device)
+        prepareImages(using: command)
 
         guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
             inFlight.signal()
@@ -650,14 +783,38 @@ final class MetalSurface {
         height: Float
     ) {
         var uniforms = Uniforms(size: SIMD2<Float>(width, height))
-        encoder.setRenderPipelineState(pipeline)
-        encoder.setVertexBuffer(buffer, offset: 0, index: 0)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
-        encoder.setFragmentTexture(atlas?.texture, index: 0)
-        encoder.drawPrimitives(
-            type: .triangleStrip, vertexStart: 0, vertexCount: 4,
-            instanceCount: floats.count / 12
-        )
+
+        func quads(_ range: Range<Int>) {
+            guard !range.isEmpty else { return }
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setVertexBuffer(buffer, offset: range.lowerBound * MemoryLayout<Float>.stride, index: 0)
+            encoder.setFragmentTexture(atlas?.texture, index: 0)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: range.count / 12)
+        }
+        guard !images.isEmpty else { return quads(0..<floats.count) }
+
+        let whole = CGRect(x: 0, y: 0, width: CGFloat(width).rounded(.down), height: CGFloat(height).rounded(.down))
+        let inside = grid.intersection(whole).integral
+        func draw(_ layer: GridImage.Layer) {
+            guard inside.width >= 1, inside.height >= 1 else { return }
+            encoder.setScissorRect(MTLScissorRect(
+                x: Int(inside.minX), y: Int(inside.minY), width: Int(inside.width), height: Int(inside.height)
+            ))
+            encoder.setRenderPipelineState(imagePipeline)
+            for image in images where image.layer == layer {
+                guard let texture = image.texture else { continue }
+                encoder.setVertexBytes(image.floats, length: image.floats.count * MemoryLayout<Float>.stride, index: 0)
+                encoder.setFragmentTexture(texture, index: 0)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            }
+            encoder.setScissorRect(MTLScissorRect(x: 0, y: 0, width: Int(whole.width), height: Int(whole.height)))
+        }
+        draw(.belowBackground)
+        quads(0..<backgrounds.count)
+        draw(.belowText)
+        quads(backgrounds.count..<floats.count)
+        draw(.aboveText)
     }
 
     /// Dev-only: render the same instances into an offscreen texture and hand
@@ -684,9 +841,9 @@ final class MetalSurface {
         pass.colorAttachments[0].clearColor = theme.pane.simd.mtlClearColor
 
         build(snapshot: snapshot, theme: theme, metrics: metrics, hasKeyboard: hasKeyboard)
-        guard !floats.isEmpty,
+        guard !floats.isEmpty || !images.isEmpty,
               let transient = device.makeBuffer(
-                  length: floats.count * MemoryLayout<Float>.stride,
+                  length: max(1, floats.count) * MemoryLayout<Float>.stride,
                   options: .storageModeShared
               ) else { return nil }
         floats.withUnsafeBytes { raw in
@@ -697,6 +854,7 @@ final class MetalSurface {
 
         guard let command = queue.makeCommandBuffer() else { return nil }
         atlas?.flush(using: command, device: device)
+        prepareImages(using: command)
         guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         encode(encoder, buffer: transient, width: Float(width), height: Float(height))
         encoder.endEncoding()

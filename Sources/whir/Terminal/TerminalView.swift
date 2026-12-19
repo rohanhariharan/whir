@@ -45,6 +45,10 @@ final class TerminalView: NSView, PaneContent {
     /// What commands call the panel this is in. The shell is told, so a command
     /// run in here knows where it is.
     var paneID: String?
+    /// Where its keeper writes down what it prints. Set before it starts.
+    var log: String?
+    /// Commands following along.
+    var followers: [UUID: (ArraySlice<UInt8>) -> Void] = [:]
     /// Input waiting for the shell to be ready for it.
     var pending: [() -> Void] = []
     var isReady = false
@@ -73,6 +77,11 @@ final class TerminalView: NSView, PaneContent {
     private var renderScheduled = false
     /// Something has changed since the last frame that could be shown.
     private var isBehind = false
+    /// The program is drawing its next screen, so the last one stays up.
+    private var isHeld = false
+    private var holds = 0
+    private var lastFill = Date.distantPast
+    private var awaitsFrame = false
     private var sightObservers: [(center: NotificationCenter, observer: NSObjectProtocol)] = []
     /// The last frame, kept for questions about what is where.
     private(set) var snapshot = GridSnapshot()
@@ -105,6 +114,12 @@ final class TerminalView: NSView, PaneContent {
     private let directory: String?
     /// A shell that is still running from before, to go back to.
     private let resumes: String?
+    /// The program in front asked for a notification.
+    var onNotification: ((_ title: String, _ body: String) -> Void)?
+    /// What you said when the program in front asked to read the clipboard, for
+    /// as long as it runs.
+    var clipboardAnswer: (program: pid_t, allowed: Bool)?
+    var isAskingAboutClipboard = false
     /// Show a page in a panel beside this one.
     var onOpenPage: ((URL) -> Void)?
     /// This terminal took the keyboard.
@@ -166,6 +181,7 @@ final class TerminalView: NSView, PaneContent {
             guard let self else { return }
             self.lastOutput = Date()
             self.ghostty?.write(chunk)
+            self.followers.values.forEach { $0(chunk) }
             self.requestRender()
         }
         session.onExit = { [weak self] status, uptime in
@@ -205,7 +221,31 @@ final class TerminalView: NSView, PaneContent {
             self?.exitCode = code
             self?.commandEnded = Date()
         }
+        isHeld = false
+        ghostty?.onHold = { [weak self] held in self?.hold(held) }
+        ghostty?.onCopy = { contents in Self.copy(contents) }
+        ghostty?.clipboardText = { Self.clipboardText }
+        // These come while the terminal is still reading, so react after it.
+        ghostty?.onClipboardQuestion = { [weak self] question in DispatchQueue.main.async { self?.asked(question) } }
+        ghostty?.onNotification = { [weak self] title, body in DispatchQueue.main.async { self?.onNotification?(title, body) } }
         requestRender()
+    }
+
+    /// Programs that redraw a lot ask for this, so half a screen never shows.
+    private func hold(_ held: Bool) {
+        isHeld = held
+        holds += 1
+        guard held else { return requestRender() }
+        // What is finished so far, which may have come in the same breath and
+        // not been drawn yet. Not for every one of a flood of them.
+        if search == nil, Date().timeIntervalSince(lastFill) > 0.008 { updateSnapshot() }
+        // One that never lets go must not freeze the pane.
+        let this = holds
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.isHeld, self.holds == this else { return }
+            self.isHeld = false
+            self.requestRender()
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -329,7 +369,7 @@ final class TerminalView: NSView, PaneContent {
                 ghostty?.write(earlier[...])
                 self.earlier = nil
             }
-            session.start(gridSize, directory: directory, variables: controlVariables)
+            session.start(gridSize, directory: directory, variables: controlVariables, log: log)
             waitForPrompt()
         }
         startProgramTimer()
@@ -427,7 +467,7 @@ final class TerminalView: NSView, PaneContent {
             metalLayer.drawableSize = size
         }
 
-        updateSnapshot()
+        if !isHeld { updateSnapshot() }
         placeScrollThumb()
 
         // Without a screen to show it on, asking for a frame can take a second,
@@ -449,6 +489,16 @@ final class TerminalView: NSView, PaneContent {
             drawable: metalLayer,
             bounds: bounds
         )
+
+        // Only while it can be seen: coming back on screen draws again, which
+        // starts this up again too.
+        if let next = ghostty.nextFrame, !awaitsFrame {
+            awaitsFrame = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + next) { [weak self] in
+                self?.awaitsFrame = false
+                self?.requestRender()
+            }
+        }
     }
 
     /// The terminal's own contents, then everything Whir draws on top of them.
@@ -460,10 +510,11 @@ final class TerminalView: NSView, PaneContent {
             onSearch?(search.current, search.total)
         }
         ghostty.fill(&snapshot)
+        lastFill = Date()
         search?.highlight(in: &snapshot)
         if let link = hoveredLink {
             for (row, columns) in link.columns where row < snapshot.rows {
-                for column in columns where column < snapshot.cols { snapshot[column, row].underline = true }
+                for column in columns where column < snapshot.cols { snapshot[column, row].underline = .single }
             }
         }
         drawComposition(in: &snapshot)

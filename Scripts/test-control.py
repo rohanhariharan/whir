@@ -680,6 +680,41 @@ def background(site):
     check("and nothing is left", lambda: same((tasks(), set(panes())), ({}, set(onscreen))))
 
 
+def supervising():
+    """Logs, following along, and waiting for whichever is first."""
+    out = lambda pane: open(whir("log", pane)).read()  # noqa: E731
+    noisy = whir("bg", "--name", "noisy", "--", r"""printf '\033[31mred\033[0m caf\303\251\n'; for i in 1 2 3; do printf "\r$i of 3"; sleep 0.3; done; printf '\nno newline'""", pane="p1")
+    slow = whir("bg", "--", "sleep 2.5; exit_with() { return $1 }; exit_with 4", pane="p1")
+    check("the first to end comes first", lambda: same(whir("wait", "--any", pane="p1"), f"{noisy} finished: exit code 0"))
+    check("  then the next, once each", lambda: same(whir("wait", "--any", pane="p1"), f"{slow} failed: exit code 4"))
+    check("  then nothing", lambda: has(whir("wait", "--any", pane="p1", status=1), "nothing more to wait for"))
+    check("  and named ones again", lambda: same(whir("wait", slow, noisy, "--any"), f"{slow} failed: exit code 4"))
+    check("several need --any", lambda: has(whir("wait", slow, noisy, status=2), "--any"))
+    check("a log is only what it printed", lambda: same(out(noisy), "red café\n3 of 3\nno newline\n"))
+    path = whir("log", noisy)
+    check("  for you alone", lambda: same([oct(os.stat(p).st_mode & 0o777) for p in (path, os.path.dirname(path))], ["0o600", "0o700"]))
+    check("  is in the JSON", lambda: same({t["pane"]: t.get("logPath") for t in json.loads(whir("bg", "--json"))}[noisy], path))
+    whir("close", noisy)
+    check("  outlives its task", lambda: same(whir("log", noisy), path))
+
+    ticks = whir("bg", "--", "echo one; sleep 1; printf 'half'; sleep 1; echo ' whole'; sleep 1; false")
+    time.sleep(0.7)
+    start = time.time()
+    seen = whir("follow", ticks, "--lines", "0")
+    check("follow prints what is new, and ends with it", lambda: same((seen.splitlines()[-1], "one" in seen.splitlines(), time.time() - start < 8), ("half whole", False, True)))
+    server = whir("bg", "--", "while true; do echo tick; sleep 0.2; done")
+    time.sleep(0.8)
+    check("  or when the time is up", lambda: has(whir("follow", server, "--timeout", "1", status=3), "tick\ntick", "still going"))
+    for pane in (slow, ticks, server):
+        whir("close", pane)
+    many = [whir("bg", "--", f"true {n}", pane="p1") for n in range(13)]
+    time.sleep(3.5)
+    told = {whir("wait", "--any", pane="p1").split()[0] for _ in many}
+    check("none of many is missed", lambda: same(told, set(many)))
+    for pane in json.loads(whir("bg", "--json")):
+        whir("close", pane["pane"])
+
+
 def documents(site):
     folder = os.path.join(HOME, "docs")
     os.makedirs(os.path.join(folder, "sub"))
@@ -980,6 +1015,7 @@ def run(site):
         whir("close", each)
     updates(site)
     background(site)
+    supervising()
     documents(site)
     projects(site)
     worktrees()

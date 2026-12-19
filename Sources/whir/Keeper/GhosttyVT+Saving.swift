@@ -24,6 +24,7 @@ extension GhosttyVT {
             guard ghostty_snapshot_decoder_new_buf(nil, &decoder, saved.baseAddress, saved.count) == GHOSTTY_SUCCESS
             else { return nil }
             defer { ghostty_snapshot_decoder_free(decoder) }
+            ghostty_snapshot_decoder_set(decoder, GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT, &imageLimit)
             var terminal: GhosttyTerminal?
             return ghostty_snapshot_decoder_decode(decoder, &terminal) == GHOSTTY_SUCCESS ? terminal : nil
         }

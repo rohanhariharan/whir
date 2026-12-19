@@ -10,6 +10,9 @@ extension CommandRunner {
         case "diff": return try await diff(&arguments, call)
         case "new": return try new(&arguments, call)
         case "bg": return try background(&arguments, call)
+        case "log": return try log(&arguments)
+        case "follow": return try await follow(&arguments, call)
+        case "status": return status()
         case "tab", "workspace", "sidebar", "settings": return try window(name, &arguments)
         case "send": return try await send(&arguments, call)
         case "key": return try await key(&arguments, call)
@@ -70,7 +73,7 @@ extension CommandRunner {
                     if let program = panel.terminal?.session.foregroundProgram() { entry["program"] = program }
                     if let browser = panel.browser { entry["url"] = browser.address }
                     if let reader = panel.reader { entry["file"] = reader.file.path }
-                    if let task = tabs.task(of: panel) { entry["command"] = task.command }
+                    if let task = tabs.task(of: panel) { entry.merge(task.details) { $1 } }
                     panes.append(entry)
 
                     var words = ["    \(panel.id)"]
@@ -146,10 +149,11 @@ extension CommandRunner {
 
     /// Run something out of sight, or say how everything there is doing.
     private func background(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
-        var directory = call.request.directory, name: String?, command: (line: String, shown: String)?
+        var directory = call.request.directory, name: String?, notifies = false, command: (line: String, shown: String)?
         if let words = arguments.tail, let line = arguments.command() {
             if let given = try self.directory(&arguments, call) { directory = given }
             name = try arguments.option("--name").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            notifies = arguments.flag("--notify")
             command = (line, words.joined(separator: " "))
             try arguments.finish()
         } else if let words = arguments.plainWords() {
@@ -161,9 +165,10 @@ extension CommandRunner {
         guard let command else {
             let all = tabs.tasks.map { task -> (line: String, json: [String: Any]) in
                 var json: [String: Any] = [
-                    "pane": task.panel.id, "command": task.command, "started": Int(task.started.timeIntervalSince1970),
+                    "pane": task.panel.id, "started": Int(task.started.timeIntervalSince1970),
                     "directory": task.terminal.workingDirectory ?? "",
                 ]
+                json.merge(task.details) { $1 }
                 let state: String
                 switch task.state {
                 case .running: (state, json["state"]) = ("running", "running")
@@ -171,7 +176,6 @@ extension CommandRunner {
                 case let .waiting(message): (state, json["state"], json["message"]) = ("waiting: \(message)", "waiting", message)
                 case let .failed(code): (state, json["state"]) = (code.map { "failed: exit code \($0)" } ?? "failed", "failed")
                 }
-                if let name = task.name { json["name"] = name }
                 if let ended = task.ended { json["ended"] = Int(ended.timeIntervalSince1970) }
                 if task.ended != nil, let code = task.terminal.exitCode { json["exitCode"] = Int(code) }
                 return ("\(task.panel.id)  \(state)  \(task.time)  \(task.name.map { "\($0)  " } ?? "")\(task.command)", json)
@@ -180,9 +184,10 @@ extension CommandRunner {
         }
         guard command.line.contains(where: { !$0.isWhitespace }) else { throw CommandError("say what to run", status: .usage) }
         let task = tabs.runInBackground(
-            command.line, command: Self.oneLine(command.shown), name: name.map(Self.oneLine).flatMap { $0.isEmpty ? nil : $0 }, directory: directory
+            command.line, command: Self.oneLine(command.shown), name: name.map(Self.oneLine).flatMap { $0.isEmpty ? nil : $0 }, directory: directory,
+            starter: call.request.pane, notifies: notifies
         )
-        return Reply(text: task.panel.id, json: ["pane": task.panel.id])
+        return Reply(text: task.panel.id, json: task.details.merging(["pane": task.panel.id]) { $1 })
     }
 
     /// For a row in the sidebar, where a name must not act up.
@@ -313,6 +318,7 @@ extension CommandRunner {
             throw CommandError("say what to send", status: .usage)
         }
         try await ready(terminal, call)
+        tabs.tasks.first { $0.terminal === terminal }?.isReported = false
         terminal.send(text: text)
         if enter {
             // Programs that judge pasting by speed would take a Return that
@@ -338,6 +344,7 @@ extension CommandRunner {
         try arguments.finish()
         guard !keys.isEmpty else { throw CommandError("say which key", status: .usage) }
         try await ready(terminal, call)
+        tabs.tasks.first { $0.terminal === terminal }?.isReported = false
         for key in keys {
             terminal.press(key)
             try await Task.sleep(nanoseconds: 20_000_000)
@@ -366,10 +373,8 @@ extension CommandRunner {
         let rows = terminal.ghostty?.rows ?? 24
         var text = terminal.text(lines: all ? nil : lines.map { $0 + rows } ?? rows)
         if let lines, !all {
-            // The last ones with something on them: below the prompt, most of
-            // the screen can be empty.
-            while text.last?.isWhitespace == true { text.removeLast() }
-            text = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(lines).joined(separator: "\n")
+            // Below the prompt, most of the screen can be empty.
+            text = end(of: terminal, lines: lines)
         }
         // A full-screen program draws over itself, so there is nothing further
         // back. Without being told, an agent takes the screen for all of it.
@@ -379,59 +384,190 @@ extension CommandRunner {
         return Reply(text: text, json: ["pane": id, "text": text], note: note)
     }
 
+    /// The last lines with something on them.
+    private func end(of terminal: TerminalView, lines: Int) -> String {
+        var text = terminal.text(lines: lines + (terminal.ghostty?.rows ?? 24))
+        while text.last?.isWhitespace == true { text.removeLast() }
+        return text.split(separator: "\n", omittingEmptySubsequences: false).suffix(lines).joined(separator: "\n")
+    }
+
+    /// Where everything a task printed is, even one that is no longer listed.
+    private func log(_ arguments: inout Arguments) throws -> Reply {
+        guard let id = arguments.nextPane() else { throw CommandError("say which task: whir log p2", status: .usage) }
+        try arguments.finish()
+        let task = tabs.tasks.first { $0.panel.id == id }
+        if task == nil, tabs.find(pane: id) != nil { throw CommandError("\(id) isn't a background task; `whir read \(id) --all` has what it printed") }
+        guard let path = task == nil ? TaskLog.latest(of: id) : task?.log, FileManager.default.fileExists(atPath: path) else {
+            throw CommandError("there is no log for \(id)")
+        }
+        return Reply(text: path, json: ["pane": id, "logPath": path])
+    }
+
+    /// Print what a pane prints, as it does, until its command is over.
+    private func follow(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
+        let lines = try arguments.number("--lines").map { Int(min($0, 1e6)) } ?? 10
+        let timeout = try arguments.number("--timeout")
+        guard let id = arguments.nextPane() else { throw CommandError("say which pane: whir follow p2", status: .usage) }
+        try arguments.finish()
+        let terminal = try terminal(id)
+        guard terminal.ghostty?.isFullScreen != true else {
+            throw CommandError("\(id) is running a full-screen program, which has no lines to follow; use `whir read \(id)`")
+        }
+
+        final class Feed { var output: PlainOutput; init(_ output: PlainOutput) { self.output = output } }
+        let before = lines == 0 ? "" : end(of: terminal, lines: lines)
+        // Halfway along a line, what comes next belongs to it.
+        let isMidline = (terminal.ghostty?.cursorColumn ?? 0) > 0 && terminal.isSettled != true
+        let feed = Feed(isMidline && lines > 0
+            ? PlainOutput(continuing: before.components(separatedBy: "\n").last ?? "")
+            : PlainOutput(isOpen: terminal.isSettled != true || terminal.session.shellName != "zsh"))
+        let key = UUID()
+        terminal.followers[key] = { feed.output.read($0) }
+        defer { terminal.followers[key] = nil }
+
+        call.client.allowPauses()
+        var endsLine = true
+        func send(_ text: String) {
+            guard !text.isEmpty else { return }
+            endsLine = text.hasSuffix("\n")
+            let json = try? JSONSerialization.data(withJSONObject: ["pane": id, "text": text], options: [.sortedKeys, .withoutEscapingSlashes])
+            call.client.answer(ControlResponse(text: text, json: json.map { String(decoding: $0, as: UTF8.self) }, more: true))
+        }
+        func pass() { send(String(decoding: feed.output.take(), as: UTF8.self)) }
+        func finish(_ ending: BackgroundTask.Ending) -> Reply {
+            feed.output.showUnfinished()
+            pass()
+            if !endsLine { send("\n") }
+            return Reply(json: ending.json, note: "\(id) \(ending.text)")
+        }
+        send(before.isEmpty || isMidline ? before : before + "\n")
+
+        var since: Date?
+        do {
+            return try await poll(timeout: timeout ?? 1e10, call) { () -> Reply? in
+                guard let panel = self.tabs.find(pane: id)?.panel else {
+                    return finish(.init(text: "closed", json: ["pane": id, "state": "closed"]))
+                }
+                guard !call.client.isBehind else {
+                    if feed.output.count > 32 << 20 { throw CommandError("\(id) prints faster than this is being read") }
+                    return nil
+                }
+                if Date().timeIntervalSince(terminal.lastOutput) > 0.15 { feed.output.showUnfinished() }
+                pass()
+                return self.hasSettled(terminal, &since) ? finish(self.ending(of: panel)) : nil
+            }
+        } catch let error as CommandError where error.status == .timeout {
+            if !endsLine { send("\n") }
+            throw CommandError("stopped after \(Int(timeout ?? 0)) s; \(id) is still going", status: .timeout)
+        }
+    }
+
+    /// What was just sent may not have started anything yet, so it has to stay
+    /// settled for a moment.
+    private func hasSettled(_ terminal: TerminalView, _ since: inout Date?) -> Bool {
+        guard terminal.isSettled == true else { since = nil; return false }
+        let start = since ?? Date()
+        since = start
+        return Date().timeIntervalSince(start) >= 0.8
+    }
+
+    private func ending(of panel: PanelView) -> BackgroundTask.Ending {
+        var (state, message) = state(of: panel)
+        var json: [String: Any] = ["pane": panel.id]
+        if let task = tabs.task(of: panel) { json.merge(task.details) { $1 } }
+        // An agent speaks for itself. For anything else the shell knows.
+        if let terminal = panel.terminal, terminal.activity == nil, terminal.isSettled == true, let code = terminal.exitCode {
+            state = code == 0 ? "finished" : "failed"
+            message = "exit code \(code)"
+            json["exitCode"] = Int(code)
+        }
+        json["state"] = state
+        if !message.isEmpty { json["message"] = message }
+        return .init(text: message.isEmpty ? state : "\(state): \(message)", json: json)
+    }
+
     private func wait(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
-        guard let id = arguments.nextPane() else { throw CommandError("say which pane: whir wait p2", status: .usage) }
         let timeout = try arguments.number("--timeout") ?? 600
         let text = try arguments.option("--text")
         let quiet = try arguments.number("--quiet")
-        let exit = arguments.flag("--exit")
+        let exit = arguments.flag("--exit"), any = arguments.flag("--any")
+        var ids: [String] = []
+        while let id = arguments.nextPane() { ids.append(id) }
         try arguments.finish()
         guard [text != nil, quiet != nil, exit].filter({ $0 }).count <= 1 else {
             throw CommandError("wait for one thing at a time: --text, --quiet or --exit", status: .usage)
         }
-        let panel = try place(id).panel
-        guard panel.reader == nil && panel.project == nil && panel.welcome == nil || exit else {
-            throw CommandError("\(id) is a \(panel.kind); there is nothing to wait for")
+        if ids.isEmpty {
+            guard any else { throw CommandError("say which pane: whir wait p2", status: .usage) }
+            guard text == nil, quiet == nil, !exit else { throw CommandError("say which panes to watch for that: whir wait --any p2 p3", status: .usage) }
+            return try await waitForOwn(timeout, call)
         }
-        guard panel.browser == nil || exit else {
-            throw CommandError("\(id) is a browser; use `whir browser wait \(id)`")
+        guard any || ids.count == 1 else { throw CommandError("add --any to wait for the first of several", status: .usage) }
+        for id in ids {
+            let panel = try place(id).panel
+            guard panel.reader == nil && panel.project == nil && panel.welcome == nil || exit else {
+                throw CommandError("\(id) is a \(panel.kind); there is nothing to wait for")
+            }
+            guard panel.browser == nil || exit else {
+                throw CommandError("\(id) is a browser; use `whir browser wait \(id)`")
+            }
         }
 
-        var since: Date?
+        var since: [String: Date] = [:]
         return try await poll(timeout: timeout, call) { () -> Reply? in
-            guard let panel = self.tabs.find(pane: id)?.panel, let terminal = panel.terminal ?? nil else {
-                if panel.terminal == nil, self.tabs.find(pane: id) != nil { return nil }
-                if exit { return Reply(text: "closed", json: ["pane": id, "state": "closed"]) }
-                throw CommandError("\(id) was closed")
+            for id in ids {
+                guard let panel = self.tabs.find(pane: id)?.panel else {
+                    if exit || any { return Reply(text: any ? "\(id) closed" : "closed", json: ["pane": id, "state": "closed"]) }
+                    throw CommandError("\(id) was closed")
+                }
+                guard !exit, let terminal = panel.terminal else { continue }
+                let met: Bool
+                if let text { met = terminal.text(lines: 2000).contains(text) }
+                else if let quiet { met = terminal.isReady && Date().timeIntervalSince(terminal.lastOutput) >= quiet }
+                else { met = self.hasSettled(terminal, &since[id]) }
+                guard met else { continue }
+                let ending = self.ending(of: panel)
+                if text == nil, quiet == nil { self.tabs.task(of: panel)?.isReported = true }
+                return Reply(text: any ? "\(id) \(ending.text)" : ending.text, json: ending.json)
             }
-            if exit { return nil }
-
-            let met: Bool
-            if let text {
-                met = terminal.text(lines: 2000).contains(text)
-            } else if let quiet {
-                met = terminal.isReady && Date().timeIntervalSince(terminal.lastOutput) >= quiet
-            } else {
-                // What was just sent may not have started anything yet, so it
-                // has to stay settled for a moment.
-                guard terminal.isSettled == true else { since = nil; return nil }
-                let start = since ?? Date()
-                since = start
-                met = Date().timeIntervalSince(start) >= 0.8
-            }
-            guard met else { return nil }
-            var (state, message) = self.state(of: panel)
-            var json: [String: Any] = ["pane": id, "state": state]
-            // An agent speaks for itself. For anything else the shell knows.
-            if terminal.activity == nil, terminal.isSettled == true, let code = terminal.exitCode {
-                state = code == 0 ? "finished" : "failed"
-                message = "exit code \(code)"
-                json["state"] = state
-                json["exitCode"] = Int(code)
-            }
-            if !message.isEmpty { json["message"] = message }
-            return Reply(text: message.isEmpty ? state : "\(state): \(message)", json: json)
+            return nil
         }
+    }
+
+    /// The next of the caller's own tasks to end or ask something, each once, so
+    /// calling it again and again goes through all of them.
+    private func waitForOwn(_ timeout: TimeInterval, _ call: Call) async throws -> Reply {
+        guard let caller = call.request.pane else { throw CommandError("say which panes: whir wait --any p2 p3", status: .usage) }
+        var since: [String: Date] = [:]
+        return try await poll(timeout: timeout, call) { () -> Reply? in
+            // Told to nobody, it would be lost.
+            guard !call.client.hasLeft else { return nil }
+            if let index = self.tabs.untold.firstIndex(where: { $0.starter == caller }) {
+                let ending = self.tabs.untold.remove(at: index).ending
+                return Reply(text: "\(ending.json["pane"] ?? "") \(ending.text)", json: ending.json)
+            }
+            let own = self.tabs.tasks.filter { $0.starter == caller }
+            for task in own where !task.isReported {
+                guard self.hasSettled(task.terminal, &since[task.panel.id]) else { continue }
+                task.isReported = true
+                let ending = self.ending(of: task.panel)
+                return Reply(text: "\(task.panel.id) \(ending.text)", json: ending.json)
+            }
+            // One that asked is still going, and somebody may answer it.
+            guard own.contains(where: { !$0.isReported || $0.terminal.activity?.state == .blocked }) else {
+                throw CommandError("nothing more to wait for: you have heard about every background task you started")
+            }
+            return nil
+        }
+    }
+
+    /// For `whir version` and `whir doctor`.
+    private func status() -> Reply {
+        var json = Client.version
+        json["pid"] = Int(getpid())
+        json["panes"] = tabs.workspaces.flatMap(\.sessions).flatMap { $0.allPanels() }.map(\.id) + tabs.tasks.map(\.panel.id)
+        json["notifications"] = !Notifier.shared.isOn ? "off" : Notifier.shared.isBlocked ? "blocked" : "on"
+        return Reply(text: Client.name(of: json), json: json)
     }
 
     private func screenshot(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {

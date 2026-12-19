@@ -21,6 +21,41 @@ final class BackgroundTask {
     /// When it last changed between busy and idle, if it isn't clear yet that
     /// it means it.
     private var since: Date?
+    /// The file with everything it printed.
+    var log: String?
+    /// The pane whose `whir wait --any` hears how it ended, and whether it has.
+    var starter: String?
+    var isReported = false
+    /// Tell the person when it ends.
+    var notifies = false
+
+    /// How it went, as commands put it.
+    struct Ending {
+        var text: String
+        var json: [String: Any]
+    }
+
+    func ending(closed: Bool = false) -> Ending {
+        var json: [String: Any] = ["pane": panel.id], text = "closed"
+        json.merge(details) { $1 }
+        if !closed {
+            if case .failed = state { text = "failed" } else { text = "finished" }
+        }
+        json["state"] = text
+        if !closed, let code = terminal.exitCode {
+            (json["exitCode"], json["message"]) = (Int(code), "exit code \(code)")
+            text += ": exit code \(code)"
+        }
+        return Ending(text: text, json: json)
+    }
+
+    /// What commands say about it besides how it is doing.
+    var details: [String: Any] {
+        var json: [String: Any] = ["command": command]
+        if let name { json["name"] = name }
+        if let log { json["logPath"] = log }
+        return json
+    }
 
     var terminal: TerminalView { panel.terminal! }
     var title: String { name ?? command }
@@ -48,6 +83,7 @@ final class BackgroundTask {
     /// Notice whether it has finished, or been started again by hand.
     func update() {
         let now = Date()
+        if terminal.activity?.state == .working { isReported = false }
         if terminal.session.isOver {
             ended = ended ?? now
             return
@@ -61,6 +97,7 @@ final class BackgroundTask {
             guard now.timeIntervalSince(start) > 0.9 else { return }
             terminal.exitCode = nil
             (started, ended) = (start, nil)
+            isReported = false
         } else if terminal.exitCode != nil {
             ended = terminal.commandEnded ?? now
         } else {
@@ -80,9 +117,13 @@ extension TabHost {
     func task(of panel: PanelView) -> BackgroundTask? { tasks.first { $0.panel === panel } }
 
     /// Run a line of shell out of sight.
-    func runInBackground(_ line: String, command: String, name: String?, directory: String?) -> BackgroundTask {
+    func runInBackground(_ line: String, command: String, name: String?, directory: String?, starter: String?, notifies: Bool) -> BackgroundTask {
         let terminal = TerminalView(directory: directory)
         let task = BackgroundTask(panel: PanelView(terminal), command: command, name: name)
+        (task.starter, task.notifies) = (starter, notifies)
+        removeOldLogs()
+        task.log = TaskLog.newPath(for: task.panel.id)
+        terminal.log = task.log
         tasks.append(task)
         shelve(task)
         terminal.run(line)
@@ -94,7 +135,12 @@ extension TabHost {
         task.panel.split = nil
         let session = Session(frame: content.bounds, panel: task.panel)
         adopt(session)
-        session.onEmpty = { [weak self, weak task] _ in if let task { self?.end(task) } }
+        session.onEmpty = { [weak self, weak task] _ in
+            guard let self, let task else { return }
+            // Its shell went, which nobody asked for.
+            self.tell(of: task, closed: true)
+            self.end(task)
+        }
         task.shelf = session
         session.layoutSubtreeIfNeeded()
     }
@@ -142,8 +188,36 @@ extension TabHost {
     }
 
     func updateTasks() {
-        tasks.forEach { $0.update() }
+        for task in tasks {
+            let wasRunning = task.ended == nil
+            task.update()
+            if wasRunning, task.ended != nil { notify(of: task) }
+        }
         let finished = tasks.filter { $0.ended != nil && $0.shelf != nil }.sorted { $0.ended! < $1.ended! }
-        finished.dropLast(Self.finishedLimit).forEach(end)
+        for task in finished.dropLast(Self.finishedLimit) {
+            tell(of: task)
+            end(task)
+        }
     }
+
+    /// It is about to be forgotten: keep how it ended for whoever started it.
+    private func tell(of task: BackgroundTask, closed: Bool = false) {
+        if closed { notify(of: task, closed: true) }
+        guard let starter = task.starter, !task.isReported else { return }
+        untold.append((starter, task.ending(closed: closed)))
+        untold.removeFirst(max(0, untold.count - 200))
+    }
+
+    private func notify(of task: BackgroundTask, closed: Bool = false) {
+        guard task.notifies else { return }
+        task.notifies = false
+        let isInView = NSApp.isActive && window?.isKeyWindow == true && current?.allPanels().contains { $0 === task.panel } == true
+        guard !isInView else { return }
+        let folder = task.terminal.workingDirectory.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
+        Notifier.shared.post(.init(
+            pane: task.panel.id, title: "\(task.title.prefix(80)) \(task.ending(closed: closed).text)", body: task.name == nil ? folder : task.command
+        ))
+    }
+
+    func removeOldLogs() { TaskLog.removeOld(keeping: tasks.compactMap(\.log)) }
 }

@@ -104,7 +104,18 @@ extension GhosttyVT {
         guard ghostty_formatter_format_alloc(formatter, nil, &bytes, &count) == GHOSTTY_SUCCESS, let bytes
         else { return nil }
         defer { ghostty_free(nil, bytes, count) }
-        return String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+        return Self.withoutPlaceholders(String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self))
+    }
+
+    /// Cells that stand in for pieces of an image are blank to a reader.
+    private static func withoutPlaceholders(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { $0.value == placeholder }) else { return text }
+        return text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+            guard line.unicodeScalars.contains(where: { $0.value == placeholder }) else { return String(line) }
+            var line = String(line.map { $0.unicodeScalars.first?.value == placeholder ? " " : $0 })
+            while line.last == " " { line.removeLast() }
+            return line
+        }.joined(separator: "\n")
     }
 
     // MARK: - Paste
@@ -168,6 +179,13 @@ extension GhosttyVT {
 
 extension GhosttyVT {
     /// The end of the history and the screen as plain text, or all of it.
+    /// How far along its line the cursor is.
+    var cursorColumn: Int {
+        var column: UInt16 = 0
+        ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_CURSOR_X, &column)
+        return Int(column)
+    }
+
     func text(lastRows: Int?) -> String? {
         guard let terminal else { return nil }
         let total = scroll.total

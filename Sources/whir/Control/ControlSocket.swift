@@ -70,7 +70,19 @@ enum Control {
 
     /// Read one line, or nil if it never ends properly.
     static func readLine(from fd: Int32, limit: Int) -> Data? {
-        var data = Data()
+        var rest = Data()
+        return readLine(from: fd, limit: limit, rest: &rest)
+    }
+
+    /// One of several: `rest` is what has arrived of the next.
+    static func readLine(from fd: Int32, limit: Int, rest: inout Data) -> Data? {
+        if let end = rest.firstIndex(of: 0x0a) {
+            let line = Data(rest[..<end])
+            rest = Data(rest[(end + 1)...])
+            return line
+        }
+        var data = rest
+        rest = Data()
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while data.count <= limit {
             let n = Darwin.read(fd, &buffer, buffer.count)
@@ -78,6 +90,7 @@ enum Control {
             guard n > 0 else { return nil }
             if let end = buffer[0..<n].firstIndex(of: 0x0a) {
                 data.append(contentsOf: buffer[0..<end])
+                rest = Data(buffer[(end + 1)..<n])
                 return data
             }
             data.append(contentsOf: buffer[0..<n])
@@ -105,11 +118,16 @@ struct ControlResponse: Codable {
     var error: String?
     /// Printed apart from the answer, on stderr.
     var note: String?
+    /// Another answer follows this one.
+    var more: Bool?
 }
 
 /// One connected client, waiting for its answer.
 final class ControlClient {
     private let fd: Int32
+    private let queue = DispatchQueue(label: "dev.ptype.whir.control", qos: .userInitiated)
+    private let lock = NSLock()
+    private var waiting = 0
 
     init(fd: Int32) { self.fd = fd }
     deinit { close(fd) }
@@ -123,7 +141,20 @@ final class ControlClient {
     func answer(_ response: ControlResponse) {
         guard var data = try? JSONEncoder().encode(response) else { return }
         data.append(0x0a)
-        DispatchQueue.global(qos: .userInitiated).async { _ = Control.write(data, to: self.fd) }
+        lock.withLock { waiting += 1 }
+        queue.async {
+            _ = Control.write(data, to: self.fd)
+            self.lock.withLock { self.waiting -= 1 }
+        }
+    }
+
+    /// It hasn't taken what it was sent yet.
+    var isBehind: Bool { lock.withLock { waiting > 0 } }
+
+    /// Someone reading along may stop to look for as long as they like.
+    func allowPauses() {
+        var never = timeval()
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &never, socklen_t(MemoryLayout<timeval>.size))
     }
 }
 

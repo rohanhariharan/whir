@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct NotificationSettings: View {
     @ObservedObject var sounds: Sounds
+    @ObservedObject private var notifier = Notifier.shared
     @Environment(\.colorScheme) private var scheme
     @State private var problem: String?
 
@@ -10,6 +11,20 @@ struct NotificationSettings: View {
 
     var body: some View {
         Form {
+            Section {
+                Toggle(isOn: $notifier.isOn) {
+                    SettingLabel(
+                        title: "Show notifications",
+                        detail: "When an agent needs you, finishes or fails while you’re in another app, or a program asks to show one."
+                    )
+                }
+                if notifier.isOn, notifier.isBlocked {
+                    LabeledContent("Turned off for Whir in System Settings") {
+                        Button("Open System Settings") { notifier.openSystemSettings() }
+                    }
+                }
+            }
+            .onAppear { notifier.refresh() }
             Section {
                 ForEach(AgentEvent.allCases) { event in
                     LabeledContent {

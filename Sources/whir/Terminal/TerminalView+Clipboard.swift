@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 extension TerminalView: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -86,6 +87,61 @@ extension TerminalView: NSMenuItemValidation {
         let safe = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "/._-+,:@%"))
         if path.unicodeScalars.allSatisfy(safe.contains) { return path }
         return "'" + path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+    }
+
+    // MARK: - Programs
+
+    static var clipboardText: String? { text(on: .general) }
+
+    /// A program copies (OSC 52), which needs no asking: you see it in what you
+    /// paste next, and pasting still asks about anything that could run.
+    static func copy(_ contents: [(type: String, data: Data)]) -> Bool {
+        var items: [(NSPasteboard.PasteboardType, Data)] = []
+        for (type, data) in contents {
+            let plain = type.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? ""
+            if plain == "text/plain" {
+                guard String(data: data, encoding: .utf8) != nil else { return false }
+                items.append((.string, data))
+            } else if ["text/html", "image/png"].contains(plain), let known = UTType(mimeType: plain) {
+                items.append((.init(known.identifier), data))
+            }
+        }
+        guard contents.isEmpty || !items.isEmpty else { return false }
+        let board = NSPasteboard.general
+        board.clearContents()
+        for (type, data) in items { board.setData(data, forType: type) }
+        return true
+    }
+
+    /// Reading is another matter: what you copied last could be a password.
+    func asked(_ question: ClipboardQuestion) {
+        let program = session.foregroundID()
+        func answer(_ allowed: Bool) {
+            session.write(allowed ? question.answer(Self.clipboardText ?? "") : question.refusal)
+        }
+        if let known = clipboardAnswer, known.program == program { return answer(known.allowed) }
+        guard Preferences.clipboardReading == .ask, !isAskingAboutClipboard, let window else { return answer(false) }
+
+        isAskingAboutClipboard = true
+        let name = editor?.program ?? self.program ?? "A program"
+        let alert = NSAlert()
+        alert.messageText = name == "A program" ? "Let a program read your clipboard?" : "Let \(name) read your clipboard?"
+        alert.informativeText = program == nil
+            ? "It gets whatever you copied last."
+            : "It gets whatever you copied last, and can look again until it quits."
+        // Return is easy to press by accident in a terminal, so it says no.
+        alert.addButton(withTitle: "Don’t Allow")
+        alert.addButton(withTitle: "Allow")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            self.isAskingAboutClipboard = false
+            // If the one that asked has gone, the answer would be typed into
+            // whatever is there now.
+            guard self.session.foregroundID() == program else { return }
+            let allowed = response == .alertSecondButtonReturn
+            if let program { self.clipboardAnswer = (program, allowed) }
+            answer(allowed)
+        }
     }
 
     // MARK: - Dropping

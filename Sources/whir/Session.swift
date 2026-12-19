@@ -21,6 +21,9 @@ final class Session: NSView {
     /// An agent in one of the panels changed state.
     var onActivity: ((TerminalView, _ old: AgentActivity?, _ new: AgentActivity?) -> Void)?
 
+    /// A program in one of the panels asked for a notification.
+    var onNotification: ((TerminalView, _ title: String, _ body: String) -> Void)?
+
     /// Asked before closing panels by hand: it calls back if they should go.
     var askBeforeClosing: (([PanelView], @escaping () -> Void) -> Void)?
 
@@ -160,6 +163,10 @@ final class Session: NSView {
         panel.terminal?.onActivity = { [weak self, weak panel] old, new in
             guard let self, let terminal = panel?.terminal else { return }
             self.onActivity?(terminal, old, new)
+        }
+        panel.terminal?.onNotification = { [weak self, weak panel] title, body in
+            guard let self, let terminal = panel?.terminal else { return }
+            self.onNotification?(terminal, title, body)
         }
         panel.terminal?.onOpenPage = { [weak self, weak panel] url in
             guard let self, let panel else { return }

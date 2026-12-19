@@ -9,6 +9,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
+        Notifier.shared.onOpen = { [weak self] pane in
+            guard let self else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            self.window.makeKeyAndOrderFront(nil)
+            self.tabs.revealAgent(pane)
+        }
+        Notifier.shared.start()
 
         let theme = Theme.current
         var frame = NSRect(x: 0, y: 0, width: 1240, height: 780)
@@ -81,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         startControl()
+        tabs.removeOldLogs()
         Updates.shared.start()
 
         if let shot = ProcessInfo.processInfo.environment["WHIR_SHOT"] {

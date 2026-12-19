@@ -36,7 +36,8 @@ person cares which.
 `whir wait` prints how it ended: `finished: exit code 0`, `failed: exit code 1`,
 `idle` if nothing has run or the shell doesn't say, or `waiting: <question>` when
 an agent wants an answer. It exits 0 in all of these, so read what it prints.
-Exit code 3 means the time ran out (`--timeout`, 600 seconds by default).
+Exit code 3 means the time ran out (`--timeout`, 600 seconds by default). If `whir`
+itself misbehaves, `whir doctor` says what is wrong.
 
 It knows when a command returns to the shell, and when an agent that reports its
 state stops working. For a server or a program that says nothing, wait for
@@ -46,6 +47,14 @@ something you can see instead:
 whir wait p2 --text "Listening on"       # already on screen counts too
 whir wait p2 --quiet 5                   # no output for five seconds
 whir wait p2 --exit                      # until the pane is closed
+```
+
+To watch something as it happens, follow it. This prints the last ten lines and
+then each new one, and ends when the command does:
+
+```sh
+whir follow p2                           # --lines 0 for only what is new
+whir follow p2 --timeout 30              # a server never ends, so say when to stop
 ```
 
 ## Running something in the background
@@ -61,11 +70,33 @@ whir wait $server --text "ready"         # every pane command works on it
 whir read $server --lines 50
 whir bg                                  # all of them, and how each is doing
 whir close $server                       # stop it
+tail -n 100 "$(whir log $server)"        # everything it printed, as a plain file
 ```
+
+Every task's output goes to a file, without colours, a line at a time. `whir log`
+prints where, and `--json` has it as `logPath`. Search the file rather than
+reading long output from the screen. It stays for a week after the last line, even
+once the task is closed.
+
+With several jobs going, let the first to finish come to you:
+
+```sh
+whir bg --name unit -- npm test
+whir bg --name types -- npm run typecheck
+whir wait --any                          # prints e.g. `p5 failed: exit code 1`
+whir wait --any                          # and then the other one
+```
+
+With no panes named, that is the tasks you started. It tells you about each one
+once, and exits 1 when there is nothing more to hear. Name panes to wait for the
+first of those instead; leave out the ones you have dealt with.
+
+`whir bg --notify -- command` also tells the person when it ends. Use it for long
+jobs they are waiting for, not for everything.
 
 It starts in the folder you are in. Run `whir bg` first, so you don't start a
 server that is already running, and close the ones you started once nobody needs
-them. Only the last ten that finished are kept.
+them. `whir bg` lists only the last ten that finished.
 
 ## Handing work to another agent
 

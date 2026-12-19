@@ -38,6 +38,7 @@ final class Keeper {
     private var exitPipe: (read: Int32, write: Int32) = (-1, -1)
 
     private var screen: GhosttyVT?
+    private var log: TaskLog?
     private var title: String?
     private var exitCode: Int32?
     private var commandEnded: Double?
@@ -207,10 +208,9 @@ final class Keeper {
             self?.commandEnded = Date().timeIntervalSince1970
         }
         screen = made
+        log = hello.log.flatMap { TaskLog(path: $0, isOpen: hello.marksCommands != true) }
 
-        var window = winsize(
-            ws_row: UInt16(clamping: max(1, size.rows)), ws_col: UInt16(clamping: max(1, size.cols)), ws_xpixel: 0, ws_ypixel: 0
-        )
+        var window = Self.window(size)
         let command = hello.shell ?? "/bin/zsh"
         shellName = (command as NSString).lastPathComponent
 
@@ -265,6 +265,7 @@ final class Keeper {
             let bytes = buffer[0..<count]
             window?.queue(Frame.make(.output, bytes))
             screen?.write(bytes)
+            log?.write(bytes)
             // Now rather than after the next wait: this may be a key you typed.
             if let window, !send(window) { lost() }
         } else if count == 0 || (errno != EINTR && errno != EAGAIN) {
@@ -285,13 +286,22 @@ final class Keeper {
         }
     }
 
+    /// Programs that show images work out the size of a cell from the pixels.
+    private static func window(_ size: Resize) -> winsize {
+        let cols = max(1, size.cols), rows = max(1, size.rows)
+        return winsize(
+            ws_row: UInt16(clamping: rows), ws_col: UInt16(clamping: cols),
+            ws_xpixel: UInt16(clamping: cols * size.cellWidth), ws_ypixel: UInt16(clamping: rows * size.cellHeight)
+        )
+    }
+
     private func resize(_ size: Resize) {
         guard size.cols > 0, size.rows > 0 else { return }
         screen?.resize(
             cols: size.cols, rows: size.rows,
             cellWidth: UInt32(clamping: size.cellWidth), cellHeight: UInt32(clamping: size.cellHeight)
         )
-        var window = winsize(ws_row: UInt16(clamping: size.rows), ws_col: UInt16(clamping: size.cols), ws_xpixel: 0, ws_ypixel: 0)
+        var window = Self.window(size)
         if masterIsOpen { _ = ioctl(master, TIOCSWINSZ, &window) }
     }
 
@@ -301,7 +311,9 @@ final class Keeper {
         // Its last words may still be on the way.
         for _ in 0..<256 where masterIsOpen {
             let count = read(master, &buffer, buffer.count)
-            if count > 0 { window?.queue(Frame.make(.output, buffer[0..<count])) } else { break }
+            guard count > 0 else { break }
+            window?.queue(Frame.make(.output, buffer[0..<count]))
+            log?.write(buffer[0..<count])
         }
         var status: Int32 = 0
         while waitpid(pid, &status, 0) == -1, errno == EINTR {}
@@ -328,6 +340,7 @@ final class Keeper {
     }
 
     private func leave() -> Never {
+        log?.finish()
         unlink(path)
         exit(0)
     }

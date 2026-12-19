@@ -175,7 +175,7 @@ extension TerminalView: NSTextInputClient {
             var grid = GridCell()
             grid.codepoint = first.value
             grid.wide = cell.width == 2
-            grid.underline = true
+            grid.underline = .single
             snapshot[x, y] = grid
             snapshot.clusters[y * snapshot.cols + x] = cell.text.unicodeScalars.count > 1 ? String(cell.text) : nil
             if cell.width == 2 {

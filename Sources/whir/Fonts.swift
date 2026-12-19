@@ -54,6 +54,15 @@ enum Fonts {
         return NSFont(descriptor: descriptor, size: size) ?? chosen
     }
 
+    /// The same font with every character drawn on its own.
+    static func withoutLigatures(_ font: NSFont) -> NSFont {
+        let off = [
+            (kContextualAlternatesType, kContextualAlternatesOffSelector),
+            (kLigaturesType, kCommonLigaturesOffSelector),
+        ].map { [NSFontDescriptor.FeatureKey.typeIdentifier: $0.0, .selectorIdentifier: $0.1] }
+        return NSFont(descriptor: font.fontDescriptor.addingAttributes([.featureSettings: off]), size: font.pointSize) ?? font
+    }
+
     /// Apple's own, which has no family name that can be looked up.
     static let systemFamily = "SF Mono"
 

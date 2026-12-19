@@ -68,6 +68,14 @@ enum Preferences {
         set { defaults.set(newValue, forKey: asksBeforeClosingKey) }
     }
 
+    /// What happens when a program asks to read the clipboard.
+    enum ClipboardReading: String { case ask, never }
+
+    static var clipboardReading: ClipboardReading {
+        get { defaults.string(forKey: "whir.clipboard.reading").flatMap(ClipboardReading.init) ?? .ask }
+        set { defaults.set(newValue.rawValue, forKey: "whir.clipboard.reading") }
+    }
+
     /// After a restart, agents open their conversations again in new shells.
     static var reopensAgents: Bool {
         get { defaults.object(forKey: reopensAgentsKey) as? Bool ?? true }
@@ -143,6 +151,7 @@ enum Preferences {
     private static let familyKey = "whir.text.family"
     private static let sizeKey = "whir.text.size"
     private static let spacingKey = "whir.text.lineSpacing"
+    private static let ligaturesKey = "whir.text.ligatures"
 
     static let textSizes: ClosedRange<Double> = 9...28
     static let defaultTextSize = 13.0
@@ -165,6 +174,12 @@ enum Preferences {
     static var lineSpacing: Double {
         get { number(spacingKey, in: lineSpacings) ?? defaultLineSpacing }
         set { set(newValue, spacingKey) }
+    }
+
+    /// Whether symbols such as => are drawn joined, in fonts that can.
+    static var ligatures: Bool {
+        get { defaults.object(forKey: ligaturesKey) as? Bool ?? true }
+        set { set(newValue, ligaturesKey) }
     }
 
     private static func set(_ value: Any?, _ key: String) {

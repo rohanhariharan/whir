@@ -54,7 +54,7 @@ final class TerminalSession {
 
     // MARK: - Starting
 
-    func start(_ size: Resize, directory: String? = nil, variables extra: [String: String] = [:]) {
+    func start(_ size: Resize, directory: String? = nil, variables extra: [String: String] = [:], log: String? = nil) {
         self.size = size
         // A new terminal is a new session: markers from whatever process
         // launched the app must not make the shell think it is inside one.
@@ -83,7 +83,8 @@ final class TerminalSession {
         let searchPath = [environment["PATH"], extra["PATH"]].compactMap { $0 }.joined(separator: ":")
         environment.merge(extra) { $1 }
         environment["PATH"] = searchPath
-        if let folder = CommandLink.zshFolder(for: shell) {
+        let startup = CommandLink.zshFolder(for: shell)
+        if let folder = startup {
             environment["WHIR_ZDOTDIR"] = environment["ZDOTDIR"]
             environment["ZDOTDIR"] = folder
         }
@@ -99,7 +100,8 @@ final class TerminalSession {
         connect(connected, Hello(
             cols: size.cols, rows: size.rows, cellWidth: size.cellWidth, cellHeight: size.cellHeight,
             keeps: Keeping.isOn, screenFormat: Keeping.screenFormat,
-            shell: shell, folders: [directory, home].compactMap { $0 }
+            shell: shell, folders: [directory, home].compactMap { $0 },
+            log: log, marksCommands: startup != nil
         ))
     }
 

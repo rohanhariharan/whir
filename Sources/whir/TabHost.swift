@@ -30,7 +30,12 @@ final class TabHost: NSView {
     private(set) var activeWorkspace = 0
     /// Commands running out of sight: see BackgroundTasks.
     var tasks: [BackgroundTask] = []
+    /// Endings whose tasks made way before `whir wait --any` could tell.
+    var untold: [(starter: String, ending: BackgroundTask.Ending)] = []
     private var sidebarVisible = true
+    /// When each pane's programs last asked for a notification, so one can't
+    /// send a stream of them.
+    private var lastNotes: [String: Date] = [:]
     /// 1 with the rail open, 0 with it closed, and in between on the way.
     private var railProgress: CGFloat = 1
     private let railToggle = ChromeButton(symbol: "sidebar.left", label: "Toggle sidebar (⌘\\)")
@@ -239,6 +244,10 @@ final class TabHost: NSView {
             guard let self, let session else { return }
             self.activityChanged(in: session, terminal: terminal, old: old, new: new)
         }
+        session.onNotification = { [weak self, weak session] terminal, title, body in
+            guard let self, let session else { return }
+            self.notify(for: terminal, in: session, title: title, body: body)
+        }
         content.addSubview(session)
     }
 
@@ -263,6 +272,8 @@ final class TabHost: NSView {
             let open = workspaces.flatMap(\.sessions).flatMap { $0.allPanels() }.first { $0.id == saved.pane }
             guard let panel = open ?? saved.node?.build() as? PanelView, panel.terminal != nil else { continue }
             let task = BackgroundTask(panel: panel, command: saved.command, name: saved.name, started: started, ended: ended)
+            (task.log, task.starter) = (saved.log, saved.starter)
+            (task.isReported, task.notifies) = (saved.isReported ?? false, saved.notifies ?? false)
             tasks.append(task)
             if open == nil { shelve(task) }
         }
@@ -296,7 +307,8 @@ final class TabHost: NSView {
                 let node = Layout.Node(task.panel)
                 return node == nil ? nil : Layout.Task(
                     pane: task.panel.id, node: task.shelf == nil ? nil : node, command: task.command, name: task.name,
-                    started: task.started.timeIntervalSince1970, ended: task.ended?.timeIntervalSince1970
+                    started: task.started.timeIntervalSince1970, ended: task.ended?.timeIntervalSince1970,
+                    log: task.log, starter: task.starter, isReported: task.isReported, notifies: task.notifies
                 )
             },
             window: [frame.minX, frame.minY, frame.width, frame.height].map(Double.init)
@@ -646,11 +658,12 @@ final class TabHost: NSView {
         if let new, new.state != old?.state, let event = AgentEvent(new.state), !terminal.hasKeyboard {
             // Wait a moment first: an agent that answers its own question, or
             // starts the next step straight away, did not need you.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak terminal] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self, weak terminal] in
                 guard let terminal, !terminal.hasKeyboard else { return }
                 // Gone because it was seen still counts; moved on does not.
                 let now = terminal.activity?.state
                 if now == new.state || (now == nil && new.state.waitsToBeSeen) { Sounds.shared.play(event) }
+                if now == new.state { self?.notify(of: event, from: terminal, message: new.message) }
             }
         }
         // This arrives while the terminal is still parsing, so react after it.
@@ -660,9 +673,34 @@ final class TabHost: NSView {
         }
     }
 
+    /// An agent has news while you are in another app. In Whir, the sidebar
+    /// says it already.
+    private func notify(of event: AgentEvent, from terminal: TerminalView, message: String) {
+        guard !NSApp.isActive, let pane = terminal.paneID else { return }
+        let agent = agents.first { $0.id == pane }
+        let words = [AgentEvent.blocked: "needs you", .done: "finished", .error: "failed"][event]!
+        Notifier.shared.post(.init(
+            pane: pane, title: "\(agent?.name ?? terminal.program ?? "An agent") \(words)", body: message.isEmpty ? agent?.folder ?? "" : message
+        ))
+    }
+
+    /// A program asked for one itself. An agent that reports its state has said
+    /// it that way already.
+    private func notify(for terminal: TerminalView, in session: Session, title: String, body: String) {
+        let isInView = NSApp.isActive && window?.isKeyWindow == true && session === current
+        guard !terminal.isReporting, !isInView, let pane = terminal.paneID,
+              Date().timeIntervalSince(lastNotes[pane] ?? .distantPast) > 1 else { return }
+        let title = AgentRecords.clean(title), body = AgentRecords.clean(body)
+        guard !title.isEmpty || !body.isEmpty else { return }
+        lastNotes[pane] = Date()
+        Notifier.shared.post(.init(pane: pane, title: title.isEmpty ? terminal.program ?? terminal.title : title, body: body))
+    }
+
     /// The session on screen in the front window has been seen.
     private func markSeenIfVisible() {
-        if window?.isKeyWindow == true { current?.markSeen() }
+        guard window?.isKeyWindow == true, let current else { return }
+        current.markSeen()
+        Notifier.shared.clear(current.allPanels().map(\.id))
     }
 
     override func viewDidMoveToWindow() {

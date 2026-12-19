@@ -13,8 +13,12 @@ enum Client {
 
         switch words.first {
         case "help", "--help", "-h":
-            print(words.dropFirst().first == "browser" ? browserHelp : help)
+            print(words.dropFirst().first == "browser" ? browserHelp : words.dropFirst().first == "json" ? jsonHelp : help)
             return 0
+        case "version", "--version", "-v":
+            return showVersion(json: json != nil)
+        case "doctor":
+            return Doctor.run(json: json != nil)
         case "guide":
             print(guide)
             return 0
@@ -40,9 +44,18 @@ enum Client {
         defer { close(fd) }
         guard var line = try? JSONEncoder().encode(request) else { return 1 }
         line.append(0x0a)
-        guard Control.write(line, to: fd), let answer = Control.readLine(from: fd, limit: 256 * 1024 * 1024),
-              let response = try? JSONDecoder().decode(ControlResponse.self, from: answer)
-        else { return fail("Whir closed before answering", 1) }
+        guard Control.write(line, to: fd) else { return fail("Whir closed before answering", 1) }
+        var rest = Data(), last: ControlResponse?
+        while last == nil {
+            guard let answer = Control.readLine(from: fd, limit: 256 * 1024 * 1024, rest: &rest),
+                  let response = try? JSONDecoder().decode(ControlResponse.self, from: answer)
+            else { return fail("Whir closed before answering", 1) }
+            guard response.more == true else { last = response; break }
+            // Straight out, for whoever is at the other end of a pipe. They may
+            // have heard enough.
+            guard Control.write(Data((json != nil ? (response.json ?? "{}") + "\n" : response.text).utf8), to: STDOUT_FILENO) else { return 0 }
+        }
+        guard let response = last else { return 1 }
 
         if let error = response.error {
             if json != nil, let data = try? JSONEncoder().encode(["error": error]) { print(String(decoding: data, as: UTF8.self)) }
@@ -52,6 +65,53 @@ enum Client {
         if !text.isEmpty { print(text) }
         if let note = response.note { FileHandle.standardError.write(Data("whir: \(note)\n".utf8)) }
         return response.status
+    }
+
+    /// One question, for the commands that mostly look around by themselves.
+    static func ask(_ words: [String], at path: String = Control.socketPath) -> ControlResponse? {
+        signal(SIGPIPE, SIG_IGN)
+        guard let fd = Control.connect(to: path) else { return nil }
+        defer { close(fd) }
+        var patience = timeval(tv_sec: 5, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &patience, socklen_t(MemoryLayout<timeval>.size))
+        guard var line = try? JSONEncoder().encode(ControlRequest(arguments: words, directory: "/")) else { return nil }
+        line.append(0x0a)
+        guard Control.write(line, to: fd), let answer = Control.readLine(from: fd, limit: 1 << 20) else { return nil }
+        return try? JSONDecoder().decode(ControlResponse.self, from: answer)
+    }
+
+    /// This copy's. A bare build has none.
+    static var version: [String: Any] {
+        // Run through its link, the main bundle is the link's folder.
+        let info = Bundle(for: TaskLog.self).infoDictionary ?? [:]
+        var json: [String: Any] = ["version": info["CFBundleShortVersionString"] as? String ?? "development"]
+        if let build = info["CFBundleVersion"] as? String { json["build"] = build }
+        return json
+    }
+
+    static func name(of version: [String: Any]) -> String {
+        let number = version["version"] as? String ?? "an older version"
+        return (version["build"] as? String).map { "\(number) (\($0))" } ?? number
+    }
+
+    static func object(_ response: ControlResponse?) -> [String: Any]? {
+        (response?.json).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    }
+
+    static func printJSON(_ value: Any) {
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) else { return }
+        print(String(decoding: data, as: UTF8.self))
+    }
+
+    private static func showVersion(json wantsJSON: Bool) -> Int32 {
+        let running = object(ask(["status"])).map { $0.filter { ["version", "build"].contains($0.key) } }
+        if wantsJSON {
+            printJSON(running.map { version.merging(["running": $0]) { $1 } } ?? version)
+        } else {
+            print("whir \(name(of: version))")
+            if let running, name(of: running) != name(of: version) { print("running: \(name(of: running))") }
+        }
+        return 0
     }
 
     private static func fail(_ message: String, _ status: Int32) -> Int32 {
@@ -101,13 +161,18 @@ enum Client {
       new [-- command]                      open a session in the background
             --workspace name  --new-workspace name  --cwd folder  --focus
       bg -- command                         run it out of sight; prints its pane
-            --name words  --cwd folder
-      bg                                    what is running there, and how the rest ended
+            --name words  --cwd folder  --notify
+      bg                                    what is running there, and how the last ten ended
+      log <pane>                            the file with everything it printed, kept for a week
       send <pane> <text|-> [--enter]        type text; - reads it from a pipe
       key <pane> <key>...                   enter, up, escape, ctrl-c, shift-tab, f5 ...
       read <pane> [--lines n | --all]       the screen, or further back
       wait <pane> [--timeout seconds]       until it is done or needs an answer
             --text words  --quiet seconds  --exit
+      wait --any [pane...]                  the first of these; with none, of what you put in
+                                            the background, telling you about each once
+      follow <pane> [--lines n]             print what it prints until it is done
+            --timeout seconds
       worktree new <branch> [-- command]    a copy of the project on its own branch; prints a pane
             --from branch  --focus
       worktree                              every copy, and what isn't merged yet
@@ -124,10 +189,36 @@ enum Client {
       browser <command>                     see `whir help browser`
 
       tab new|next|close     workspace new     sidebar     settings
+      version     doctor                    what is installed, and whether it all works
       guide                                 how an agent should use all this
       skill install [folder]                save that guide where Claude Code finds it
 
+    `whir help json` says what --json prints.
+
     Exit codes: 0 done, 1 failed, 2 not understood, 3 ran out of time.
+    """
+
+    static let jsonHelp = """
+    With --json each command prints one value. Keys marked ? are left out when there
+    is nothing to say. Times are seconds since 1970. An error prints {"error"}.
+
+      split, new, open, diff, worktree new    {pane, ...}
+      bg -- command    {pane, command, name?, logPath?}
+      bg               [{pane, command, name?, logPath?, directory, started, ended?,
+                         state, message?, exitCode?}]
+                       state: running, waiting, finished, failed
+      wait             {pane, state, message?, exitCode?}, and for a background task
+                       command, name? and logPath?
+                       state: finished, failed, waiting, idle, running, closed
+      follow           a line of {pane, text} for each piece, then what wait prints
+      read             {pane, text}
+      log              {pane, logPath}
+      list             [{id, name, sessions: [{id, visible, panes: [{id, kind, title,
+                         directory, state, focused, message?, program?, url?, file?,
+                         command?, name?, logPath?}]}]}]
+                       the workspace "background" holds the tasks
+      version          {version, build?, running?: {version, build?}}
+      doctor           [{ok, text}]
     """
 
     static let browserHelp = """

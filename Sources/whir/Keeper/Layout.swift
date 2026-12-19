@@ -50,6 +50,10 @@ struct Layout: Codable, Equatable {
         var name: String?
         var started: Double
         var ended: Double?
+        var log: String?
+        var starter: String?
+        var isReported: Bool?
+        var notifies: Bool?
     }
 
     var workspaces: [Place]

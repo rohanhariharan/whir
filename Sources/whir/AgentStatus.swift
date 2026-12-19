@@ -97,7 +97,7 @@ struct AgentRecords: Codable {
 
     /// Drop anything that could reorder or hide text once it is outside the
     /// terminal, such as direction overrides.
-    private static func clean(_ text: String) -> String {
+    static func clean(_ text: String) -> String {
         let visible = text.unicodeScalars.filter {
             switch $0.properties.generalCategory {
             case .control, .format, .lineSeparator, .paragraphSeparator, .privateUse: return false

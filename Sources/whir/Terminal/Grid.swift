@@ -10,13 +10,20 @@ struct GridCell {
     var bg: SIMD4<Float> = .zero
     var bold = false
     var italic = false
-    var underline = false
+    var underline = Underline.none
+    /// No alpha when it takes the text's.
+    var underlineColor: SIMD4<Float> = .zero
     var inverse = false
     var faint = false
     var wide = false
     var continuation = false
     var selected = false
     var match = Match.none
+
+    /// In the order the terminal numbers them.
+    enum Underline: UInt8 {
+        case none, single, double, curly, dotted, dashed
+    }
 
     enum Match {
         case none, other, current
@@ -31,6 +38,8 @@ struct GridSnapshot {
     /// Cells whose text is more than one codepoint, such as a letter with a
     /// separate accent. Rare, so they live beside the grid.
     var clusters: [Int: String] = [:]
+    /// In the order they are drawn.
+    var images: [GridImage] = []
     /// Rows whose text carries on in the next one.
     var wraps: [Bool] = []
     var cursorX = 0

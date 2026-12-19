@@ -79,6 +79,10 @@ struct Hello: Codable {
     /// For a shell that hasn't started yet.
     var shell: String?
     var folders: [String]?
+    /// Where to write down what it prints.
+    var log: String?
+    /// The shell marks where each command starts and ends.
+    var marksCommands: Bool?
 }
 
 struct Resize: Codable {
