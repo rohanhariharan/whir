@@ -145,14 +145,13 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         get { background.tasks }
         set { background.tasks = newValue }
     }
-    private let update = FooterButton()
+    private let update = UpdateButton()
     private let footerHeight: CGFloat = 42
     /// A newer Whir there is to get.
     var newVersion: String? {
         didSet {
             guard oldValue != newVersion else { return }
-            update.isHidden = newVersion == nil
-            update.title = newVersion.map { "Get Whir \($0)" } ?? ""
+            update.version = newVersion
             needsLayout = true
         }
     }
@@ -190,8 +189,8 @@ final class SidebarView: NSView, NSTextFieldDelegate {
             self?.onSelectAgent?(id)
         }
         addSubview(agentsButton)
-        update.isHidden = true
-        update.onClick = { MainActor.assumeIsolated { SettingsWindow.shared.show(page: .behavior) } }
+        update.onClick = { MainActor.assumeIsolated { Updates.shared.get() } }
+        update.onResize = { [weak self] in self?.placeUpdate() }
         addSubview(update)
         background.onOpen = { [weak self] in self?.onOpenTask?($0) }
         background.onEnd = { [weak self] in self?.onEndTask?($0) }
@@ -220,12 +219,19 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         newSession.frame = NSRect(x: newWorkspace.frame.minX - size - 2, y: y, width: size, height: size)
         openProject.frame = NSRect(x: inset, y: bounds.height - (footerHeight + size) / 2, width: size, height: size)
         agentsButton.frame = openProject.frame.offsetBy(dx: size + 2, dy: 0)
-        update.frame = NSRect(x: bounds.width - inset - update.width, y: openProject.frame.minY, width: update.width, height: size)
+        placeUpdate()
         // Open, it lies over the sessions, up to about half way.
         background.room = ((bounds.height - Chrome.barHeight) * 0.55).rounded()
         let reach = background.reach
         background.frame = NSRect(x: inset, y: bounds.height - footerHeight - reach, width: bounds.width - inset * 2, height: reach)
         arrange()
+    }
+
+    /// It grows to the left, up to the other buttons.
+    private func placeUpdate() {
+        let size = UpdateButton.size
+        update.room = max(size, bounds.width - inset - agentsButton.frame.maxX - 6)
+        update.frame = NSRect(x: bounds.width - inset - update.width, y: openProject.frame.midY - size / 2, width: update.width, height: size)
     }
 
     // MARK: - Agents

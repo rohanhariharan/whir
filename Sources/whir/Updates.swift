@@ -131,57 +131,16 @@ final class Updates: ObservableObject {
 
     /// Install it if that can be done from here, or go to its page.
     func get() {
-        if let release, Updater.canInstall(release) { Updater.shared.install(release) } else { openPage() }
+        guard let release else {
+            // Known about from last time, but not yet how to get it.
+            Task {
+                await check()
+                if release != nil { get() } else if let problem { Updater.shared.report(problem) }
+            }
+            return
+        }
+        if Updater.canInstall(release) { Updater.shared.install(release) } else { openPage() }
     }
 
     func openPage() { NSWorkspace.shared.open(Self.page) }
-}
-
-/// Words you can press, at the foot of the sidebar.
-final class FooterButton: NSView {
-    var onClick: (() -> Void)?
-    var title = "" { didSet { if oldValue != title { setAccessibilityLabel(title); needsDisplay = true } } }
-    private static let font = NSFont.systemFont(ofSize: 12, weight: .medium)
-    private var isHovered = false { didSet { needsDisplay = true } }
-
-    var width: CGFloat { ceil(NSAttributedString(string: title, attributes: [.font: Self.font]).size().width) + 18 }
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-    }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let theme = Theme.current
-        (isHovered ? theme.selected : theme.hover).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
-        Chrome.text(title, in: bounds.insetBy(dx: 9, dy: 0), font: Self.font, color: theme.ink)
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil
-        ))
-    }
-
-    override func mouseEntered(with event: NSEvent) { isHovered = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false }
-    override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) {
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
-    }
 }

@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         tabs.removeOldLogs()
         Updates.shared.start()
         Updater.shared.restart = { [weak self] app in self?.restart(app) }
+        Updater.shared.mayRestart = { [weak self] in self?.mayRestart() ?? true }
 
         if let shot = ProcessInfo.processInfo.environment["WHIR_SHOT"] {
             scheduleScreenshot(to: shot)
@@ -135,6 +136,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if Keeping.isOn { Layout.forget() }
         }
         return .terminateNow
+    }
+
+    /// With keeping off, restarting ends whatever is running.
+    private func mayRestart() -> Bool {
+        let programs = tabs.runningPrograms
+        guard !Keeping.isOn, !programs.isEmpty else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Update and stop what’s running?"
+        alert.informativeText = "Whir restarts to update, which stops \(programs.formatted())."
+        alert.addButton(withTitle: "Update and Stop")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     /// Into the new version, around the same terminals.

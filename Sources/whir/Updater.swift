@@ -15,6 +15,8 @@ final class Updater: ObservableObject {
 
     /// Quits and opens the new one, keeping what is in the panes.
     var restart: ((URL) -> Void)?
+    /// Asks first, when what is in the panes can't be kept.
+    var mayRestart: (() -> Bool)?
 
     struct Release: Decodable, Equatable {
         var version: String
@@ -48,8 +50,10 @@ final class Updater: ObservableObject {
         return key.isValidSignature(signature, for: Release.message(version: release.version, sha256: sha256))
     }
 
+    func report(_ problem: String) { self.problem = problem }
+
     func install(_ release: Release) {
-        guard stage == .idle else { return }
+        guard stage == .idle, mayRestart?() ?? true else { return }
         problem = nil
         stage = .downloading(0)
         Task {

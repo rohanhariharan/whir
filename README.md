@@ -319,10 +319,10 @@ from Finder's Open With.
 ## Updates
 
 Once a day Whir reads [ptype.app/whir.json](https://ptype.app/whir.json), which
-holds the newest version number. If it is newer than yours, a button in the
-sidebar goes to Settings → Behavior, where Update and Restart gets it and opens it
-around the same terminals. Nothing is downloaded until you press that, and it is
-installed only if it was signed with the key this copy knows. A copy without a key, or
+holds the newest version number. If it is newer than yours, a round arrow shows at
+the foot of the sidebar. It opens out to Update Now under the pointer, and pressing it
+gets the new version and opens it around the same terminals. Nothing is downloaded
+until you press that, or Update and Restart in Settings → Behavior, and it is installed only if it was signed with the key this copy knows. A copy without a key, or
 one that isn't somewhere it can be replaced, opens the download page instead. The
 daily request says only that it comes from Whir. Settings → Behavior shows your
 version, checks at once, and can turn the daily check off. A copy run from source
