@@ -129,25 +129,14 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     private let openProject = ChromeButton(symbol: "arrow.triangle.branch", label: "Changes, files and history (⌥⌘G)")
     private let agentsButton = AgentsButton()
     private let agentsList = AgentsList()
-    /// One popover, kept: a new one each time would take the list from one
-    /// that is still closing.
-    private lazy var agentsPopover: NSPopover = {
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.animates = true
-        let controller = NSViewController()
-        controller.view = agentsList
-        popover.contentViewController = controller
-        popover.delegate = self
-        return popover
-    }()
+    private var agentsPopover: Popover?
     /// Every agent in the window, the ones that need you first.
     var agents: [AgentInfo] = [] {
         didSet {
             guard oldValue != agents else { return }
             agentsButton.state = AgentInfo.most(agents)
             agentsList.agents = agents
-            if agentsShown { agentsPopover.contentSize = agentsList.wanted }
+            agentsPopover?.wanted = agentsList.wanted
         }
     }
     var onSelectAgent: ((String) -> Void)?
@@ -197,7 +186,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         addSubview(openProject)
         agentsButton.onClick = { [weak self] in self?.toggleAgents() }
         agentsList.onSelect = { [weak self] id in
-            self?.agentsPopover.close()
+            self?.agentsPopover?.close()
             self?.onSelectAgent?(id)
         }
         addSubview(agentsButton)
@@ -243,18 +232,24 @@ final class SidebarView: NSView, NSTextFieldDelegate {
 
     /// Open the list of agents above its button, or close it.
     func toggleAgents() {
-        if agentsShown { agentsPopover.close(); return }
+        if let agentsPopover { return agentsPopover.close() }
+        guard let host = superview else { return }
         // Pressing the button while it is open closes it on the way down, so
         // the click that follows must not open it again.
         guard Date().timeIntervalSince(agentsClosed) > 0.3 else { return }
-        let popover = agentsPopover
-        popover.contentSize = agentsList.wanted
+        let popover = Popover(agentsList, size: agentsList.wanted)
+        popover.onClose = { [weak self] in
+            self?.agentsPopover = nil
+            self?.agentsButton.isOpen = false
+            self?.agentsClosed = Date()
+        }
+        agentsPopover = popover
         agentsButton.isOpen = true
-        popover.show(relativeTo: agentsButton.bounds, of: agentsButton, preferredEdge: .maxY)
+        popover.show(in: host, beside: agentsButton)
     }
 
-    /// From the moment it starts to close it counts as closed: the animation
-    /// can take a while when Whir isn't in front.
+    func closeAgents() { agentsPopover?.close() }
+
     var agentsShown: Bool { agentsButton.isOpen }
     private var agentsClosed = Date.distantPast
 
@@ -865,12 +860,4 @@ final class InlineField: NSView {
         layer?.backgroundColor = theme.selected.cgColor
         layer?.borderColor = theme.focusRing.cgColor
     }
-}
-
-extension SidebarView: NSPopoverDelegate {
-    func popoverWillClose(_ notification: Notification) {
-        agentsButton.isOpen = false
-        agentsClosed = Date()
-    }
-
 }

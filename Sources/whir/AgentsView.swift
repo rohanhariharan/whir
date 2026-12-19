@@ -184,6 +184,8 @@ final class AgentsList: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         scroll.drawsBackground = false
+        // It would leave room for a title bar that isn't over it.
+        scroll.automaticallyAdjustsContentInsets = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = stack
@@ -284,7 +286,7 @@ private final class AgentRow: NSView {
         guard let agent else { return }
         let theme = Theme.current
         if hovered {
-            theme.hover.setFill()
+            theme.hoverGlass.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
         }
         dots.color = theme.ink

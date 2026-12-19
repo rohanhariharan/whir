@@ -381,6 +381,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
             }
         }
+        for overlay in tabs.subviews where overlay is Popover || overlay is CommandPalette {
+            guard let rep = overlay.bitmapImageRepForCachingDisplay(in: overlay.bounds) else { continue }
+            overlay.cacheDisplay(in: overlay.bounds, to: rep)
+            // Beside the panes it is in the picture already.
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(rect: tabs.content.convert(tabs.content.bounds, to: nil)).addClip()
+            rep.draw(
+                in: overlay.convert(overlay.bounds, to: nil), from: .zero,
+                operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil
+            )
+            NSGraphicsContext.restoreGraphicsState()
+        }
         NSGraphicsContext.restoreGraphicsState()
         if let data = rep.representation(using: .png, properties: [:]) {
             try? data.write(to: URL(fileURLWithPath: path))

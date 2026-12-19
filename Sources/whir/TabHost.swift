@@ -856,6 +856,8 @@ final class TabHost: NSView {
 
     func toggleSidebar() {
         sidebarVisible.toggle()
+        // Its button is about to go.
+        if !sidebarVisible { sidebar.closeAgents() }
         let from = railProgress
         let to: CGFloat = sidebarVisible ? 1 : 0
         Animator.run(duration: 0.26, { [weak self] t in
