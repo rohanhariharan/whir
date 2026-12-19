@@ -112,6 +112,19 @@ bracketed paste, or the code that ends a bracketed paste early. Links open only
 if they are `http`, `https` or `mailto`; a `file` link is shown in Finder, never
 opened.
 
+Programs can copy to your clipboard (OSC 52), over SSH too. When one asks to read
+it, Whir asks you first, and the answer lasts until that program quits. Settings →
+Behavior can refuse for good.
+
+Programs that redraw a lot can hold the screen until they are done (mode 2026), so
+half a screen never shows; after a second it shows anyway. Underlines can be
+double, curly, dotted or dashed, in a colour of their own.
+
+Programs can show images with the Kitty graphics protocol, animated ones too. They
+scroll with the text, show in `whir screenshot`, and are still there when you
+reopen a terminal. Images have to come in the program's output: Whir won't open a
+file because a program names it. Each screen keeps up to 128 MB of them.
+
 History is kept up to about 32 MB per terminal.
 
 Typing goes through the Mac's text input, so dead keys, input methods and the
@@ -168,6 +181,10 @@ waiting. An agent that goes from working straight to idle counts as finished.
 
 `⇧⌘A` goes to the next agent waiting for you.
 
+While you are in another app, a notification says when an agent needs you, finishes
+or fails. Press it to go to that pane. Any program can ask for one with OSC 9 or
+777. macOS asks once whether Whir may; Settings → Notifications turns them off.
+
 `⇧⌘T` brings back the last pane or session you closed, up to ten of them: in
 its place, in its folder, with what it showed, and with Claude Code or OpenCode
 back in the conversation it had open. What was running in it stopped when it
@@ -217,6 +234,11 @@ opens upwards to show each one, how long it has run, and how it ended. Press a
 task to open it beside you. Closing that pane puts it back if it is still
 running; the cross in the list stops it. The last ten to finish are kept.
 
+What each task prints is also written to `~/Library/Logs/Whir`, in files only you
+can read, even while Whir is closed. `whir log p4` says which file. They are plain
+lines without colours, and go a week after their last one. Past 32 MB a log starts
+again, keeping the one before it. With `--notify`, macOS tells you when a task ends.
+
 ## Commands
 
 The app's own binary is also the command that controls it. In a pane it is on the
@@ -230,20 +252,24 @@ whir send p2 "git status" --enter
 whir key p2 ctrl-c
 whir read p2 --lines 200
 whir wait p2                     # until it is done or needs an answer
+whir wait --any                  # the next of your background tasks to finish
+whir follow p2                   # print its output as it comes
 whir browser open localhost:3000
 whir browser snapshot            # the page as an outline, with refs
 whir browser click e4
 ```
 
 `whir help` and `whir help browser` list the rest. `--json` gives output for
-programs. Exit codes: 0 done, 1 failed, 2 not understood, 3 ran out of time.
+programs, and `whir help json` describes it. `whir doctor` checks that everything
+is installed and working. Exit codes: 0 done, 1 failed, 2 not understood, 3 ran out of time.
 
 `whir guide` teaches an agent all of this, and `whir skill install` saves that
 guide where Claude Code finds it.
 
 `whir wait` says how a command ended, exit code included, if the shell is zsh.
 Whir starts zsh with `shell.zsh`, which loads your own setup and then adds that
-one report.
+report and marks where each command's output starts and stops. With another shell,
+logs have its prompts in them too.
 
 Nothing a command opens takes the keyboard unless it is given `--focus`.
 
@@ -257,10 +283,12 @@ in Whir's browser. Settings → Agents turns commands off.
 `⌘,` opens them. Appearance picks light, dark or whatever the Mac is using, a
 theme (Whir, Catppuccin, Tokyo Night, Gruvbox, Rosé Pine, Solarized,
 Everforest, Kanagawa, One, GitHub, Ayu or Flexoki, each in a dark and a light
-version), and the terminal's font, size and line spacing. Box lines and prompt arrows are
-always drawn from the bundled Fira Code, so they join up in any font. It also
-has a second icon for the Dock, with the whole pinwheel in colour. macOS goes
-back to the standard one when Whir quits. Keyboard lists every shortcut. Agents
+version), and the terminal's font, size, line spacing and ligatures. Box lines and prompt arrows are
+always drawn from the bundled Fira Code, so they join up in any font. The icon
+in the Dock is a white pinwheel on the gradient, or one in colour on black while
+the Mac is in dark mode. If an icon style such as clear is chosen in System
+Settings, on macOS 26 and later, it follows that instead. You can also keep it
+light, dark or glass, which lasts until Whir quits. Keyboard lists every shortcut. Agents
 installs the guide that `whir skill install` does.
 
 ## Updates
@@ -394,6 +422,11 @@ boxes. Anything it lacks, such as the symbols agent CLIs use, comes from a
 system font. Box lines and powerline arrows are stretched to fill their cell so
 they always join up.
 
+Symbols such as `=>` and `!=` are drawn joined when the font has ligatures for
+them, and come apart under the cursor. Only punctuation in one colour and style
+joins, so the `+` beside an added line stays apart from the line. Each cell draws
+its own slice, so a ligature can be any length (`Terminal/Ligatures.swift`).
+
 ## libghostty-vt
 
 The terminal **is** libghostty-vt. `Scripts/build-libghostty.sh` clones Ghostty
@@ -439,8 +472,6 @@ number, and `Layout` is the same tree, written down to come back to.
 
 ## Not yet
 
-- programs reading or writing the clipboard (OSC 52)
-- kitty graphics, ligatures
 - terminals that run on another machine
 - reopening programs that report how themselves (OSC 7577), and agents other
   than Claude Code and OpenCode

@@ -1,18 +1,42 @@
 {
-  "fill": {
-    "linear-gradient": [
-      "srgb:0.15000,0.15000,0.17000,1.00000",
-      "srgb:0.04700,0.04700,0.05900,1.00000"
-    ]
-  },
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
+      }
+    },
+    {
+      "appearance": "tinted",
+      "value": "automatic"
+    }
+  ],
   "groups": [
     {
-      "name": "lit",
+      "name": "white",
       "layers": [
         {
-          "image-name": "lit.svg",
-          "name": "lit",
-          "glass": false
+          "image-name": "white.svg",
+          "name": "white",
+          "glass": false,
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ]
         }
       ],
       "shadow": {
@@ -26,12 +50,89 @@
       }
     },
     {
-      "name": "rest",
+      "name": "color",
       "layers": [
         {
-          "image-name": "rest.svg",
-          "name": "rest",
-          "glass": false
+          "image-name": "color.svg",
+          "name": "color",
+          "glass": false,
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "dark",
+              "value": false
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "glass",
+      "layers": [
+        {
+          "image-name": "glass.svg",
+          "name": "glass",
+          "glass": true,
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            },
+            {
+              "appearance": "tinted",
+              "value": false
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
+      }
+    },
+    {
+      "name": "sky",
+      "layers": [
+        {
+          "image-name": "sky.svg",
+          "name": "sky",
+          "glass": false,
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            },
+            {
+              "appearance": "tinted",
+              "value": true
+            }
+          ]
         }
       ],
       "shadow": {

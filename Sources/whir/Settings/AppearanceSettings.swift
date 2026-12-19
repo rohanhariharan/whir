@@ -9,9 +9,10 @@ struct AppearanceSettings: View {
     @State private var family = Preferences.textFamily
     @State private var size = Preferences.textSize
     @State private var spacing = Preferences.lineSpacing
+    @State private var ligatures = Preferences.ligatures
 
     private var isDefault: Bool {
-        family == nil && size == Preferences.defaultTextSize && spacing == Preferences.defaultLineSpacing
+        family == nil && size == Preferences.defaultTextSize && spacing == Preferences.defaultLineSpacing && ligatures
     }
 
     var body: some View {
@@ -25,7 +26,7 @@ struct AppearanceSettings: View {
                 .padding(.vertical, 6)
                 .onChange(of: appearance) { _, value in Preferences.appearance = value }
                 HStack(spacing: 6) {
-                    SettingLabel(title: "App icon", detail: "In the Dock while Whir is open.")
+                    SettingLabel(title: "App icon", detail: icon == .system ? "Changes with your Mac’s light and dark mode." : "In the Dock while Whir is open.")
                     Spacer()
                     ForEach(AppIcon.allCases, id: \.self) { choice in
                         IconChoice(icon: choice, isSelected: icon == choice) { icon = choice }
@@ -76,8 +77,12 @@ struct AppearanceSettings: View {
                     if step != value { spacing = step }
                     if step != Preferences.lineSpacing { Preferences.lineSpacing = step }
                 }
+                Toggle(isOn: $ligatures) {
+                    SettingLabel(title: "Ligatures", detail: "Joins symbols such as => and !=, if the font can.")
+                }
+                .onChange(of: ligatures) { _, value in Preferences.ligatures = value }
                 // Last, so that growing doesn't move the controls from under the pointer.
-                TextPreview(family: family, size: size, spacing: spacing)
+                TextPreview(family: family, size: size, spacing: spacing, ligatures: ligatures)
             } header: {
                 Text("Terminal text")
             } footer: {
@@ -86,6 +91,7 @@ struct AppearanceSettings: View {
                         family = nil
                         size = Preferences.defaultTextSize
                         spacing = Preferences.defaultLineSpacing
+                        ligatures = true
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 }
@@ -105,23 +111,29 @@ private struct IconChoice: View {
     let isSelected: Bool
     let choose: () -> Void
 
+    private func tile(_ icon: AppIcon) -> some View {
+        Image(nsImage: icon.picture ?? NSImage()).resizable().interpolation(.high)
+    }
+
     var body: some View {
         Button(action: choose) {
-            if let picture = icon.picture {
-                Image(nsImage: picture)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 44, height: 44)
-                    .padding(4)
-                    .overlay {
-                        if isSelected { RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(.tint, lineWidth: 2) }
-                    }
-                    .contentShape(.rect)
+            Group {
+                if icon == .system {
+                    tile(.light).overlay { tile(.dark).clipShape(Diagonal()) }
+                } else {
+                    tile(icon)
+                }
             }
+            .frame(width: 44, height: 44)
+            .padding(4)
+            .overlay {
+                if isSelected { RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(.tint, lineWidth: 2) }
+            }
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help(icon == .standard ? "Standard" : "Inverted")
-        .accessibilityLabel(icon == .standard ? "Standard" : "Inverted")
+        .help(icon.title)
+        .accessibilityLabel(icon.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -173,15 +185,17 @@ private struct AppearanceCard: View {
         }
     }
 
-    private struct Diagonal: Shape {
-        func path(in rect: CGRect) -> Path {
-            Path { path in
-                path.move(to: CGPoint(x: rect.width * 0.62, y: 0))
-                path.addLine(to: CGPoint(x: rect.width, y: 0))
-                path.addLine(to: CGPoint(x: rect.width, y: rect.height))
-                path.addLine(to: CGPoint(x: rect.width * 0.38, y: rect.height))
-                path.closeSubpath()
-            }
+}
+
+/// The dark half of a picture that shows both.
+private struct Diagonal: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.width * 0.62, y: 0))
+            path.addLine(to: CGPoint(x: rect.width, y: 0))
+            path.addLine(to: CGPoint(x: rect.width, y: rect.height))
+            path.addLine(to: CGPoint(x: rect.width * 0.38, y: rect.height))
+            path.closeSubpath()
         }
     }
 }
@@ -232,18 +246,24 @@ private struct TextPreview: View {
     let family: String?
     let size: Double
     let spacing: Double
+    let ligatures: Bool
+
+    private func font(bold: Bool = false) -> NSFont {
+        let font = Fonts.mono(family: family, size: size, bold: bold)
+        return ligatures ? font : Fonts.withoutLigatures(font)
+    }
 
     var body: some View {
         let theme = Theme(isDark: scheme == .dark)
-        let regular = Fonts.mono(family: family, size: size)
-        let bold = Font(Fonts.mono(family: family, size: size, bold: true))
+        let regular = font()
+        let bold = Font(font(bold: true))
         let height = Fonts.lineHeight(regular, spacing: spacing)
         let prompt = Text("~/shop ").foregroundColor(Color(theme.cursor))
             + Text("\u{e0a0} main ").foregroundColor(Color(theme.finished))
         VStack(alignment: .leading, spacing: 0) {
             Group {
                 prompt + Text("$ npm test")
-                Text("✗ 2 ferns: $36, got $1818").foregroundColor(Color(theme.failed))
+                Text("✗ 2 ferns => $1818 != $36").foregroundColor(Color(theme.failed))
                 Text("1 failed").font(bold) + Text(", 12 passed (0.8s)").foregroundColor(Color(theme.secondary))
             }
             .lineLimit(1)

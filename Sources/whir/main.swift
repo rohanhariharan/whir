@@ -21,6 +21,6 @@ let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
 Fonts.register()
 
-MainActor.assumeIsolated { AppIcon.apply() }
+MainActor.assumeIsolated { AppIcon.start() }
 app.setActivationPolicy(ProcessInfo.processInfo.environment["WHIR_BACKGROUND"] == nil ? .regular : .accessory)
 app.run()
