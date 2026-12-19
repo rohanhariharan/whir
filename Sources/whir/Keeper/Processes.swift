@@ -37,6 +37,12 @@ enum Processes {
         return info
     }
 
+    /// Both are yours, and in the same terminal.
+    static func shareTerminal(_ one: pid_t, _ other: pid_t) -> Bool {
+        guard let one = info(of: one), let other = info(of: other) else { return false }
+        return one.e_tdev == other.e_tdev && one.pbi_uid == getuid()
+    }
+
     static func folder(of pid: pid_t) -> String? {
         var info = proc_vnodepathinfo()
         let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)

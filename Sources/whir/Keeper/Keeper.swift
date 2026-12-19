@@ -43,6 +43,7 @@ final class Keeper {
     private var exitCode: Int32?
     private var commandEnded: Double?
     private var records = AgentRecords()
+    private var reports = ProcessInfo.processInfo.environment[ResumeReports.variable].map(ResumeReports.init)
 
     /// With this much for the window still to take, the program waits.
     private static let full = 4 << 20
@@ -161,7 +162,7 @@ final class Keeper {
         if Processes.foreground(of: pid) == nil { records.programEnded() }
         connection.queue(Frame.make(.state, json: KeeperState(
             pid: pid, shellName: shellName, isFresh: isFresh, title: title,
-            exitCode: exitCode, commandEnded: commandEnded, records: records
+            exitCode: exitCode, commandEnded: commandEnded, records: records, resumes: reports.map { Array($0.records.values) }
         )))
         if !isFresh {
             if hello.screenFormat == Keeping.screenFormat, let saved = screen?.save() {
@@ -184,6 +185,7 @@ final class Keeper {
             if let size = try? JSONDecoder().decode(Resize.self, from: Data(payload)) { resize(size) }
         case .seen: records.markSeen()
         case .plain: sendPlainScreen()
+        case .clear: screen?.clear(keepingLine: payload.first == 1)
         case .end: end()
         default: break
         }
@@ -207,6 +209,11 @@ final class Keeper {
             self?.exitCode = $0
             self?.commandEnded = Date().timeIntervalSince1970
         }
+        made?.onResumeReport = { [weak self] body in
+            guard let self, self.reports?.read(body, shell: self.pid) == true, let records = self.reports?.records.values else { return }
+            self.window?.queue(Frame.make(.resume, json: Array(records)))
+        }
+        made?.hearResumeReports()
         screen = made
         log = hello.log.flatMap { TaskLog(path: $0, isOpen: hello.marksCommands != true) }
 

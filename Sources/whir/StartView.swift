@@ -13,8 +13,8 @@ final class StartView: NSView {
     /// sidebar away.
     var bookmarksY: CGFloat? { didSet { if oldValue != bookmarksY { needsLayout = true; needsDisplay = true } } }
 
-    private let newTab = HintRow(keys: ["⌘", "T"], words: "new tab")
-    private let reopen = HintRow(keys: ["⇧", "⌘", "T"], words: "reopen what you closed")
+    private let newTab = HintRow(keys: "⌘T", words: "new tab")
+    private let reopen = HintRow(keys: "⇧⌘T", words: "reopen what you closed")
     private var wordmark = NSRect.zero
 
     override init(frame: NSRect) {
@@ -150,11 +150,12 @@ private final class HintRow: NSView {
     /// Where the keys stop.
     var keysEnd: CGFloat = 0 { didSet { needsDisplay = true } }
 
-    private let keys: [String], words: String
+    private let usual: String, words: String
+    private var keys: [String] { Shortcuts.now(usual).map(String.init) }
     private var hovered = false { didSet { if oldValue != hovered { needsDisplay = true } } }
 
-    init(keys: [String], words: String) {
-        self.keys = keys
+    init(keys: String, words: String) {
+        usual = keys
         self.words = words
         super.init(frame: .zero)
         setAccessibilityElement(true)
@@ -164,7 +165,7 @@ private final class HintRow: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    var keysWidth: CGFloat { CGFloat(keys.count) * (Self.cap + Self.gap) - Self.gap }
+    var keysWidth: CGFloat { max(0, CGFloat(keys.count) * (Self.cap + Self.gap) - Self.gap) }
     var wordsWidth: CGFloat { Self.space + ceil((words as NSString).size(withAttributes: [.font: Self.font]).width) + 2 }
 
     override var isFlipped: Bool { true }

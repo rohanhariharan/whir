@@ -102,6 +102,7 @@ final class ChromeButton: NSView {
 
     var onClick: (() -> Void)?
     private let symbol: String
+    private let label: String
     /// Something behind this button needs attention.
     var highlighted = false { didSet { if oldValue != highlighted { needsDisplay = true } } }
     var isEnabled = true { didSet { if oldValue != isEnabled { needsDisplay = true; setAccessibilityEnabled(isEnabled) } } }
@@ -110,14 +111,21 @@ final class ChromeButton: NSView {
 
     init(symbol: String, label: String) {
         self.symbol = symbol
+        self.label = label
         super.init(frame: .zero)
-        toolTip = label
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel(label)
+        name()
+        NotificationCenter.default.addObserver(self, selector: #selector(name), name: Shortcuts.changed, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Its shortcut may have been changed.
+    @objc private func name() {
+        toolTip = Shortcuts.label(label)
+        setAccessibilityLabel(toolTip)
+    }
 
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

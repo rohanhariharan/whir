@@ -12,6 +12,7 @@ extension CommandRunner {
         case "bg": return try background(&arguments, call)
         case "log": return try log(&arguments)
         case "follow": return try await follow(&arguments, call)
+        case "events": return try await events(&arguments, call)
         case "status": return status()
         case "tab", "workspace", "sidebar", "settings": return try window(name, &arguments)
         case "send": return try await send(&arguments, call)
@@ -28,7 +29,7 @@ extension CommandRunner {
 
     // MARK: - What there is
 
-    private func state(of panel: PanelView) -> (name: String, message: String) {
+    func state(of panel: PanelView) -> (name: String, message: String) {
         if let browser = panel.browser {
             if let failure = browser.failure { return ("failed", failure.components(separatedBy: "\n")[0]) }
             return (browser.web.isLoading ? "loading" : "idle", "")
@@ -55,6 +56,7 @@ extension CommandRunner {
         let shelved = tabs.tasks.compactMap(\.shelf)
         let groups = tabs.workspaces.map { (id: $0.id, name: $0.name, sessions: $0.sessions) }
             + (shelved.isEmpty ? [] : [(id: "background", name: "", sessions: shelved)])
+            + (tabs.dropped.map { [(id: "drop-down", name: "", sessions: [$0])] } ?? [])
         for workspace in groups {
             lines.append(workspace.name.isEmpty ? workspace.id : "\(workspace.id)  \(workspace.name)")
             var sessions: [[String: Any]] = []

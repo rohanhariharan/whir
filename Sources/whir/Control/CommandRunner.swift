@@ -86,7 +86,7 @@ final class CommandRunner {
     /// Where something new can be seen. A task in the background is nowhere, so
     /// for one it is whatever is on screen.
     func stage(_ place: Place) throws -> Place {
-        guard tabs.place(of: place.session) == nil else { return place }
+        guard tabs.place(of: place.session) == nil, place.session !== tabs.dropped else { return place }
         guard let session = tabs.current, let panel = session.focused else { throw CommandError("no pane is open; `whir new` opens one") }
         return (session, panel)
     }

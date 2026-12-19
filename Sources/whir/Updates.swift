@@ -2,8 +2,8 @@ import AppKit
 import Combine
 
 /// Asks ptype.app, once a day, which version of Whir is the newest. It only
-/// tells you: the download is yours to make, from a page this app already knows
-/// the address of, so the answer can't send you anywhere else.
+/// tells you. Getting it is up to you: from Settings if it is signed (see
+/// Updater), or from a page this app already knows the address of.
 @MainActor
 final class Updates: ObservableObject {
     static let shared = Updates()
@@ -13,6 +13,8 @@ final class Updates: ObservableObject {
     let version: String?
     /// The newest there is, as of the last answer.
     @Published private(set) var latest: String?
+    /// The same with its signature. Asked for again each time Whir opens.
+    @Published private(set) var release: Updater.Release?
     @Published private(set) var lastCheck: Date?
     @Published private(set) var isChecking = false
     /// Why the last check didn't get an answer.
@@ -68,6 +70,8 @@ final class Updates: ObservableObject {
     }
 
     func checkIfDue() async {
+        // Known about from last time, but not how to get it.
+        if isAutomatic, available != nil, release == nil { return await check() }
         // A clock that was wrong may have left a time still to come.
         if let lastCheck, (0..<Self.day).contains(Date().timeIntervalSince(lastCheck)) { return }
         if isAutomatic { await check() }
@@ -78,7 +82,8 @@ final class Updates: ObservableObject {
         isChecking = true
         defer { isChecking = false }
         do {
-            latest = try await ask()
+            let answer = try await ask()
+            (latest, release) = (answer.version, answer)
             lastCheck = Date()
             problem = nil
             save()
@@ -87,10 +92,9 @@ final class Updates: ObservableObject {
         }
     }
 
-    private struct Answer: Decodable { var version: String }
     private struct NotUnderstood: Error {}
 
-    private func ask() async throws -> String {
+    private func ask() async throws -> Updater.Release {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForRequest = 15
@@ -109,8 +113,8 @@ final class Updates: ObservableObject {
             data.append(byte)
             if data.count > 4096 { throw NotUnderstood() }
         }
-        guard let answer = try? JSONDecoder().decode(Answer.self, from: data), Self.parts(answer.version) != nil else { throw NotUnderstood() }
-        return answer.version
+        guard let answer = try? JSONDecoder().decode(Updater.Release.self, from: data), Self.parts(answer.version) != nil else { throw NotUnderstood() }
+        return answer
     }
 
     /// `0.10.2` as numbers. Nil for anything else, since this ends up on screen.
@@ -123,6 +127,11 @@ final class Updates: ObservableObject {
     static func isNewer(_ one: String, than other: String) -> Bool {
         guard let one = parts(one), let other = parts(other) else { return false }
         return other.lexicographicallyPrecedes(one)
+    }
+
+    /// Install it if that can be done from here, or go to its page.
+    func get() {
+        if let release, Updater.canInstall(release) { Updater.shared.install(release) } else { openPage() }
     }
 
     func openPage() { NSWorkspace.shared.open(Self.page) }

@@ -57,6 +57,14 @@ whir follow p2                           # --lines 0 for only what is new
 whir follow p2 --timeout 30              # a server never ends, so say when to stop
 ```
 
+To react to several panes, listen instead of asking again and again. Each line is one
+JSON object: `opened`, `closed`, `focused`, `state`, `program`, or `command` with its
+`exitCode`. It goes on until `--timeout`.
+
+```sh
+whir events --json p2 p3 --timeout 300
+```
+
 ## Running something in the background
 
 Start servers, watchers, long builds and anything else that should outlast you

@@ -2,22 +2,54 @@ import SwiftUI
 
 struct BehaviorSettings: View {
     @ObservedObject private var updates = Updates.shared
+    @ObservedObject private var updater = Updater.shared
+    @State private var isDefault = DefaultTerminal.isWhir
+    @State private var problem: String?
     @State private var quitting = Preferences.quitting
     @State private var opener = Preferences.fileOpener
     @State private var reopens = Preferences.reopensAgents
     @State private var asksBeforeClosing = Preferences.asksBeforeClosing
     @State private var clipboard = Preferences.clipboardReading
 
+    private var canInstall: Bool { Updater.canInstall(updates.release) }
+
     private var status: String {
+        switch updater.stage {
+        case let .downloading(done): return "Downloading, \(Int(done * 100))%."
+        case .installing: return "Installing. Whir will close and open again."
+        case .idle: break
+        }
+        if let problem = updater.problem { return problem }
         if updates.isChecking { return "Checking…" }
         if let problem = updates.problem { return problem }
-        if updates.available != nil { return "A newer version is ready. Put it in Applications in place of this one." }
+        if updates.available != nil {
+            return canInstall ? "\(updates.available!) is ready. Your terminals keep running while Whir restarts."
+                : "A newer version is ready. Put it in Applications in place of this one."
+        }
         guard let last = updates.lastCheck else { return "Not checked yet." }
         return "Up to date. Last checked \(last.formatted(date: .abbreviated, time: .shortened))."
     }
 
     var body: some View {
         Form {
+            if DefaultTerminal.canBe {
+                Section {
+                    LabeledContent {
+                        Button(isDefault ? "Use Terminal Instead" : "Make Default") { setDefault(!isDefault) }
+                    } label: {
+                        SettingLabel(
+                            title: isDefault ? "Whir is your default terminal" : "Default terminal",
+                            detail: "Scripts you open in Finder, and ssh links, open in \(isDefault ? "Whir" : "your default terminal")."
+                        )
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in isDefault = DefaultTerminal.isWhir }
+                .alert("That couldn’t be changed", isPresented: .constant(problem != nil)) {
+                    Button("OK") { problem = nil }
+                } message: {
+                    Text(problem ?? "")
+                }
+            }
             Section {
                 Picker(selection: $opener) {
                     Text("Whir’s viewer").tag(Preferences.FileOpener.viewer)
@@ -44,8 +76,8 @@ struct BehaviorSettings: View {
                 .onChange(of: quitting) { _, value in Preferences.quitting = value }
                 Toggle(isOn: $reopens) {
                     SettingLabel(
-                        title: "Reopen agents after a restart",
-                        detail: "Panes come back in their folders, and Claude Code and OpenCode carry on the conversation they had open."
+                        title: "Reopen programs after a restart",
+                        detail: "Panes come back in their folders. Claude Code and OpenCode carry on their conversations, and programs that tell Whir how (OSC 7577) start again."
                     )
                 }
                 .onChange(of: reopens) { _, value in Preferences.reopensAgents = value }
@@ -71,7 +103,7 @@ struct BehaviorSettings: View {
                 Section("Updates") {
                     LabeledContent {
                         if let newer = updates.available {
-                            Button("Download \(newer)") { updates.openPage() }
+                            Button(canInstall ? "Update and Restart" : "Download \(newer)") { updates.get() }.disabled(updater.stage != .idle)
                         } else {
                             Button("Check Now") { Task { await updates.check() } }.disabled(updates.isChecking)
                         }
@@ -86,6 +118,13 @@ struct BehaviorSettings: View {
                     }
                 }
             }
+        }
+    }
+
+    private func setDefault(_ whir: Bool) {
+        Task { @MainActor in
+            do { try await DefaultTerminal.set(whir: whir) } catch { problem = error.localizedDescription }
+            isDefault = DefaultTerminal.isWhir
         }
     }
 }

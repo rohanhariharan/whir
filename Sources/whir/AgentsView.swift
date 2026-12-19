@@ -79,7 +79,7 @@ final class AgentsButton: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        toolTip = Self.label
+        toolTip = Shortcuts.label(Self.label)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel("Agents")

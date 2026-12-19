@@ -63,9 +63,9 @@ enum Keeping {
 /// bytes. Only ever add kinds, since either side may be older than the other.
 enum FrameKind: UInt8 {
     // From the app.
-    case hello = 1, input, resize, end, seen, plain
+    case hello = 1, input, resize, end, seen, plain, clear
     // From the keeper.
-    case state = 32, screen, text, output, exited
+    case state = 32, screen, text, output, exited, resume
 }
 
 struct Hello: Codable {
@@ -102,6 +102,8 @@ struct KeeperState: Codable {
     /// When the last command ended, in seconds since 1970.
     var commandEnded: Double?
     var records: AgentRecords
+    /// How programs in here want to be started again.
+    var resumes: [Resume]?
 }
 
 struct ShellExit: Codable {

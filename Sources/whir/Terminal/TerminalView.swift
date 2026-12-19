@@ -58,6 +58,15 @@ final class TerminalView: NSView, PaneContent {
     var commandEnded: Date?
     /// The conversation of the agent in front, to open again after a restart.
     var conversation: Conversation?
+    private var reported: [Resume] = []
+    private var lastResume: (resume: Resume, seen: Date)?
+    /// How to start the program in here again, if it has said. For a moment
+    /// after it ends too: a restart stops programs before it stops Whir.
+    var resume: Resume? {
+        if let running = reported.filter(\.isRunning).max(by: { $0.time < $1.time }) { lastResume = (running, Date()) }
+        guard let lastResume, reported.contains(lastResume.resume), Date().timeIntervalSince(lastResume.seen) < 2 else { return nil }
+        return lastResume.resume
+    }
     /// What a pane that was closed showed, to put back before its new shell
     /// starts.
     var earlier: [UInt8]?
@@ -116,6 +125,10 @@ final class TerminalView: NSView, PaneContent {
     private let resumes: String?
     /// The program in front asked for a notification.
     var onNotification: ((_ title: String, _ body: String) -> Void)?
+    /// A command that ran for a while is over.
+    var onLongCommand: ((LongCommand) -> Void)?
+    /// The command running now, if the shell says when it starts one.
+    private var command: (started: Date, program: String?)?
     /// What you said when the program in front asked to read the clipboard, for
     /// as long as it runs.
     var clipboardAnswer: (program: pid_t, allowed: Bool)?
@@ -151,8 +164,10 @@ final class TerminalView: NSView, PaneContent {
 
         use(GhosttyVT(cols: 80, rows: 24))
 
+        session.onResumes = { [weak self] in self?.reported = $0 }
         session.onState = { [weak self] state in
             guard let self, !state.isFresh else { return }
+            self.reported = state.resumes ?? []
             self.records = state.records
             self.exitCode = state.exitCode
             self.commandEnded = state.commandEnded.map(Date.init(timeIntervalSince1970:))
@@ -217,9 +232,17 @@ final class TerminalView: NSView, PaneContent {
         ghostty?.onAgentReport = { [weak self] report in self?.updateRecords { $0.apply(report) } }
         ghostty?.onPrompt = { [weak self] in self?.updateRecords { $0.programEnded() } }
         ghostty?.onTitle = { [weak self] title in self?.given = (title, Date()) }
+        ghostty?.onCommandStart = { [weak self] in self?.command = (Date(), nil) }
         ghostty?.onCommandEnd = { [weak self] code in
-            self?.exitCode = code
-            self?.commandEnded = Date()
+            guard let self else { return }
+            self.exitCode = code
+            self.commandEnded = Date()
+            guard let command = self.command else { return }
+            self.command = nil
+            let seconds = Date().timeIntervalSince(command.started)
+            guard seconds >= LongCommand.least else { return }
+            let ended = LongCommand(program: command.program, seconds: seconds, exitCode: code)
+            DispatchQueue.main.async { [weak self] in self?.onLongCommand?(ended) }
         }
         isHeld = false
         ghostty?.onHold = { [weak self] held in self?.hold(held) }
@@ -386,6 +409,7 @@ final class TerminalView: NSView, PaneContent {
         let timer = Timer(timeInterval: 0.6, repeats: true) { [weak self] _ in
             guard let self else { return }
             let name = self.session.foregroundProgram()
+            if let name { self.command?.program = name }
             guard name != self.program else { return }
             self.program = name
             self.programSince = Date()

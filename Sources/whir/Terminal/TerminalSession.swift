@@ -22,6 +22,8 @@ final class TerminalSession {
     var onOutput: ((ArraySlice<UInt8>) -> Void)?
     /// The shell is there. One that was already running sends its screen next.
     var onState: ((KeeperState) -> Void)?
+    /// How programs in here want to be started again.
+    var onResumes: (([Resume]) -> Void)?
     /// The screen as it was left. Answer false if it makes no sense.
     var onScreen: ((ArraySlice<UInt8>) -> Bool)?
     /// The same as escape sequences, for a terminal that starts empty.
@@ -79,6 +81,7 @@ final class TerminalSession {
         let shell = Self.shell
         let home = environment["HOME"] ?? NSHomeDirectory()
         environment["PWD"] = nil
+        environment[ResumeReports.variable] = ResumeReports.newToken()
         // Ours goes last on the path, so it never hides anything of yours.
         let searchPath = [environment["PATH"], extra["PATH"]].compactMap { $0 }.joined(separator: ":")
         environment.merge(extra) { $1 }
@@ -214,6 +217,7 @@ final class TerminalSession {
             pid = state.pid
             shellName = state.shellName
             onState?(state)
+        case .resume: if let all = try? JSONDecoder().decode([Resume].self, from: Data(payload)) { onResumes?(all) }
         case .screen: if onScreen?(payload) == false { send(Frame.make(.plain)) }
         case .text: onPlainScreen?(payload)
         case .exited:
@@ -264,6 +268,9 @@ final class TerminalSession {
 
     /// Whatever the agent finished has been looked at.
     func markSeen() { send(Frame.make(.seen)) }
+
+    /// The keeper has a copy of the screen, which would bring it all back.
+    func clear(keepingLine: Bool) { send(Frame.make(.clear, [keepingLine ? 1 : 0])) }
 
     // MARK: - The shell
 

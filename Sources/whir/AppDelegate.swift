@@ -88,12 +88,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         startControl()
+        DropDown.shared.tabs = tabs
+        DropDown.shared.listen()
+        toOpen.forEach { Opening.open($0, in: tabs) }
+        toOpen = []
         tabs.removeOldLogs()
         Updates.shared.start()
+        Updater.shared.restart = { [weak self] app in self?.restart(app) }
 
         if let shot = ProcessInfo.processInfo.environment["WHIR_SHOT"] {
             scheduleScreenshot(to: shot)
         }
+    }
+
+    /// Asked to open before there was anywhere to.
+    private var toOpen: [URL] = []
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard tabs != nil else { return toOpen += urls }
+        urls.forEach { Opening.open($0, in: tabs) }
     }
 
     /// Settings is an accessory: the app ends with its main window.
@@ -114,6 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let keep = keepsTerminals ?? whetherToKeep() else { return .terminateCancel }
         keepsTerminals = keep
+        if keep { tabs.endIdleDrop() }
         if keep, !tabs.terminals.isEmpty {
             tabs.saveLayout()
         } else {
@@ -121,6 +135,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if Keeping.isOn { Layout.forget() }
         }
         return .terminateNow
+    }
+
+    /// Into the new version, around the same terminals.
+    private func restart(_ app: URL) {
+        keepsTerminals = Keeping.isOn
+        let waiter = Process()
+        waiter.executableURL = URL(fileURLWithPath: "/bin/sh")
+        waiter.arguments = ["-c", "while kill -0 $0 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open \"$1\"", "\(getpid())", app.path]
+        try? waiter.run()
+        NSApp.terminate(nil)
     }
 
     /// Nil to stay open after all.
@@ -216,26 +240,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Actions
 
-    @objc private func splitRight(_ sender: Any?) { tabs.current?.split(axis: .horizontal) }
+    @objc private func splitRight(_ sender: Any?) { tabs.front?.split(axis: .horizontal) }
     @objc private func splitDown(_ sender: Any?) {
-        tabs.current?.split(axis: .vertical)
+        tabs.front?.split(axis: .vertical)
     }
     @objc private func closePanel(_ sender: Any?) {
         // ⌘W closes whatever is in front, and that may be Settings.
-        if let front = NSApp.keyWindow, front !== window { front.performClose(sender) }
-        else if tabs.current != nil { tabs.closePaneAsking() }
+        if let front = NSApp.keyWindow, front !== window, front !== DropDown.shared.panel { front.performClose(sender) }
+        else if tabs.front != nil { tabs.closePaneAsking() }
         // Held down, it stops at the start page rather than going on to quit.
         else if NSApp.currentEvent?.type != .keyDown || NSApp.currentEvent?.isARepeat == false { window.performClose(sender) }
     }
     @objc private func zoomPanel(_ sender: Any?) {
-        if let session = tabs.current, let panel = session.focused { session.toggleZoom(panel) }
+        if let session = tabs.front, let panel = session.focused { session.toggleZoom(panel) }
     }
     @objc private func detachPanel(_ sender: Any?) {
-        if let session = tabs.current, let panel = session.focused { tabs.detach(panel, from: session) }
+        if let session = tabs.front, let panel = session.focused { tabs.detach(panel, from: session) }
     }
-    @objc private func find(_ sender: Any?) { tabs.current?.focused?.showFind() }
-    @objc private func findOlder(_ sender: Any?) { tabs.current?.focused?.findNext(older: true) }
-    @objc private func findNewer(_ sender: Any?) { tabs.current?.focused?.findNext(older: false) }
+    @objc private func find(_ sender: Any?) { tabs.front?.focused?.showFind() }
+    @objc private func findOlder(_ sender: Any?) { tabs.front?.focused?.findNext(older: true) }
+    @objc private func findNewer(_ sender: Any?) { tabs.front?.focused?.findNext(older: false) }
     @objc private func showSettings(_ sender: Any?) { SettingsWindow.shared.show() }
     /// Settings shows how it goes.
     @objc private func checkForUpdates(_ sender: Any?) {
@@ -244,7 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func showWelcome(_ sender: Any?) { tabs.showWelcome() }
     @objc private func openBrowser(_ sender: Any?) {
-        guard let session = tabs.current else {
+        guard let session = tabs.front else {
             tabs.addSession(BrowserView(url: nil, directory: nil), to: tabs.activeWorkspace, show: true)
             return
         }
@@ -255,10 +279,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func showProject(_ sender: Any?) { tabs.openProject() }
     @objc private func openDocument(_ sender: Any?) {
         let panel = NSOpenPanel()
-        panel.directoryURL = tabs.current?.focused?.content.workingDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        panel.directoryURL = tabs.front?.focused?.content.workingDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
         panel.beginSheetModal(for: window) { [weak self] answer in
             guard answer == .OK, let url = panel.url, let tabs = self?.tabs else { return }
-            if let session = tabs.current, let focused = session.focused {
+            if let session = tabs.front, let focused = session.focused {
                 session.show(file: url, beside: focused)
             } else {
                 tabs.addSession(ReaderView(file: url, directory: url.deletingLastPathComponent().path), to: tabs.activeWorkspace, show: true)
@@ -268,27 +292,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func showAgents(_ sender: Any?) { tabs.showAgents() }
     @objc func showPalette(_ sender: Any?) { tabs.togglePalette() }
     @objc private func goToWaiting(_ sender: Any?) { if tabs.revealWaiting() == nil { NSSound.beep() } }
-    @objc private func browserAddress(_ sender: Any?) { tabs.current?.focused?.browser?.editAddress() }
-    @objc private func browserReload(_ sender: Any?) { tabs.current?.focused?.browser?.reload(sender) }
+    @objc private func browserAddress(_ sender: Any?) { tabs.front?.focused?.browser?.editAddress() }
+    @objc private func browserReload(_ sender: Any?) { tabs.front?.focused?.browser?.reload(sender) }
     @objc private func browserBack(_ sender: Any?) {
-        tabs.current?.focused?.browser?.goBack(sender)
-        tabs.current?.focused?.reader?.goBack()
-        tabs.current?.focused?.project?.goBack()
+        tabs.front?.focused?.browser?.goBack(sender)
+        tabs.front?.focused?.reader?.goBack()
+        tabs.front?.focused?.project?.goBack()
     }
     @objc private func browserForward(_ sender: Any?) {
-        tabs.current?.focused?.browser?.goForward(sender)
-        tabs.current?.focused?.reader?.goForward()
+        tabs.front?.focused?.browser?.goForward(sender)
+        tabs.front?.focused?.reader?.goForward()
     }
-    @objc private func focusLeft(_ sender: Any?) { tabs.current?.focus(direction: .left) }
-    @objc private func focusRight(_ sender: Any?) { tabs.current?.focus(direction: .right) }
+    @objc private func focusLeft(_ sender: Any?) { tabs.front?.focus(direction: .left) }
+    @objc private func focusRight(_ sender: Any?) { tabs.front?.focus(direction: .right) }
     @objc private func focusUp(_ sender: Any?) {
-        tabs.current?.focus(direction: .up)
+        tabs.front?.focus(direction: .up)
     }
-    @objc private func focusDown(_ sender: Any?) { tabs.current?.focus(direction: .down) }
+    @objc private func focusDown(_ sender: Any?) { tabs.front?.focus(direction: .down) }
     @objc private func newTab(_ sender: Any?) { tabs.addSession() }
     @objc private func closeTab(_ sender: Any?) { tabs.closeSessionAsking() }
     @objc private func reopenClosed(_ sender: Any?) { if !tabs.reopenClosed() { NSSound.beep() } }
     @objc private func nextTab(_ sender: Any?) { tabs.selectNext() }
+    @objc private func previousTab(_ sender: Any?) { tabs.selectNext(by: -1) }
+    @objc func goToSession(_ sender: NSMenuItem) { tabs.select(workspace: tabs.activeWorkspace, session: sender.tag) }
+    @objc private func clearScreen(_ sender: Any?) { tabs.front?.focused?.terminal?.clear() }
+    @objc private func bigger(_ sender: Any?) { resizeText(by: 1) }
+    @objc private func smaller(_ sender: Any?) { resizeText(by: -1) }
+    @objc private func actualSize(_ sender: Any?) { resizeText(by: nil) }
+
+    /// A web page or a document is zoomed by itself. Anything else is terminal
+    /// text, which has one size everywhere. Nil goes back to the usual size.
+    private func resizeText(by step: Double?) {
+        let panel = tabs.front?.focused
+        if let web = panel?.browser?.web ?? panel?.reader?.page.web ?? panel?.project?.page.web {
+            web.pageZoom = step.map { min(max(web.pageZoom + $0 * 0.1, 0.5), 3) } ?? 1
+        } else {
+            let sizes = Preferences.textSizes
+            let size = step.map { min(max(Preferences.textSize + $0, sizes.lowerBound), sizes.upperBound) } ?? Preferences.defaultTextSize
+            if size != Preferences.textSize { Preferences.textSize = size }
+        }
+    }
     @objc private func newWorkspace(_ sender: Any?) { tabs.addWorkspace() }
     @objc private func toggleSidebar(_ sender: Any?) { tabs.toggleSidebar() }
 
@@ -365,6 +408,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(.separator())
         add(appMenu, "Settings…", #selector(showSettings(_:)), ",")
         appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide Whir", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+            .keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Whir", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
@@ -380,8 +428,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(fileMenu, "Reopen Closed Pane", #selector(reopenClosed(_:)), "T", [.command, .shift])
         add(fileMenu, "Open File…", #selector(openDocument(_:)), "o")
         add(fileMenu, "Toggle Sidebar", #selector(toggleSidebar(_:)), "\\", [.command])
-        fileMenu.addItem(.separator())
-        add(fileMenu, "Next Session", #selector(nextTab(_:)), "]", [.command, .shift])
         fileItem.submenu = fileMenu
         main.addItem(fileItem)
 
@@ -417,8 +463,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add(editMenu, "Find…", #selector(find(_:)), "f")
         add(editMenu, "Find Older", #selector(findOlder(_:)), "g")
         add(editMenu, "Find Newer", #selector(findNewer(_:)), "g", [.command, .shift])
+        editMenu.addItem(.separator())
+        add(editMenu, "Clear Screen", #selector(clearScreen(_:)), "k", [.command, .option])
         editItem.submenu = editMenu
         main.addItem(editItem)
+
+        let viewItem = NSMenuItem()
+        let viewMenu = NSMenu(title: "View")
+        add(viewMenu, "Bigger", #selector(bigger(_:)), "+")
+        // ⌘+ without reaching for Shift.
+        add(viewMenu, "Bigger", #selector(bigger(_:)), "=")
+        viewMenu.items.last?.isHidden = true
+        viewMenu.items.last?.allowsKeyEquivalentWhenHidden = true
+        add(viewMenu, "Smaller", #selector(smaller(_:)), "-")
+        add(viewMenu, "Actual Size", #selector(actualSize(_:)), "0")
+        viewItem.submenu = viewMenu
+        main.addItem(viewItem)
 
         let browserItem = NSMenuItem()
         let browserMenu = NSMenu(title: "Browser")
@@ -429,6 +489,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         browserItem.submenu = browserMenu
         main.addItem(browserItem)
 
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(.separator())
+        add(windowMenu, "Next Session", #selector(nextTab(_:)), "]", [.command, .shift])
+        add(windowMenu, "Previous Session", #selector(previousTab(_:)), "[", [.command, .shift])
+        // Named and shown as the menu opens, for the sessions there are.
+        for index in 0..<9 {
+            add(windowMenu, "Session \(index + 1)", #selector(goToSession(_:)), "\(index + 1)")
+            windowMenu.items.last?.tag = index
+            windowMenu.items.last?.isHidden = true
+            windowMenu.items.last?.allowsKeyEquivalentWhenHidden = true
+        }
+        windowMenu.delegate = self
+        windowItem.submenu = windowMenu
+        main.addItem(windowItem)
+        NSApp.windowsMenu = windowMenu
+
         let helpItem = NSMenuItem()
         let helpMenu = NSMenu(title: "Help")
         add(helpMenu, "Welcome to Whir", #selector(showWelcome(_:)), "")
@@ -437,6 +516,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.helpMenu = helpMenu
 
         NSApp.mainMenu = main
+        Shortcuts.start()
     }
 
     private func add(
@@ -478,24 +558,38 @@ extension AppDelegate: NSWindowDelegate {
     private var glass: GlassView? { window.contentView as? GlassView }
 }
 
+extension AppDelegate: NSMenuDelegate {
+    func menuWillOpen(_ menu: NSMenu) {
+        let sessions = tabs.workspaces[safe: tabs.activeWorkspace]?.sessions ?? []
+        for item in menu.items where item.action == #selector(goToSession(_:)) {
+            let session = sessions[safe: item.tag]
+            item.isHidden = session == nil
+            item.title = session?.focused?.content.title ?? ""
+            item.state = session != nil && session === tabs.current ? .on : .off
+        }
+    }
+}
+
 extension AppDelegate: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        let browser = tabs.current?.focused?.browser, reader = tabs.current?.focused?.reader
+        let browser = tabs.front?.focused?.browser, reader = tabs.front?.focused?.reader
         switch item.action {
         case #selector(browserAddress(_:)), #selector(browserReload(_:)): return browser != nil
         case #selector(browserBack(_:)): return browser?.web.canGoBack == true || reader?.canGoBack == true
-            || tabs.current?.focused?.project?.canGoBack == true
+            || tabs.front?.focused?.project?.canGoBack == true
         case #selector(browserForward(_:)): return browser?.web.canGoForward == true || reader?.canGoForward == true
         case #selector(zoomPanel(_:)):
-            item.title = tabs.current?.zoomed == nil ? "Expand Pane" : "Shrink Pane"
-            return tabs.current?.focused?.split != nil
-        case #selector(detachPanel(_:)): return tabs.current?.focused?.split != nil
+            item.title = tabs.front?.zoomed == nil ? "Expand Pane" : "Shrink Pane"
+            return tabs.front?.focused?.split != nil
+        case #selector(detachPanel(_:)): return tabs.front?.focused?.split != nil
         case #selector(reopenClosed(_:)): return tabs.canReopen
+        case #selector(clearScreen(_:)): return tabs.front?.focused?.terminal?.canClear == true
+        case #selector(goToSession(_:)): return tabs.workspaces[safe: tabs.activeWorkspace]?.sessions[safe: item.tag] != nil
         case #selector(finishWorktree(_:)): return tabs.isInWorktree
         // With every pane closed there is nothing for these to act on.
-        case #selector(splitRight(_:)), #selector(splitDown(_:)), #selector(newWorktree(_:)), #selector(showProject(_:)), #selector(closeTab(_:)), #selector(nextTab(_:)),
+        case #selector(splitRight(_:)), #selector(splitDown(_:)), #selector(newWorktree(_:)), #selector(showProject(_:)), #selector(closeTab(_:)), #selector(nextTab(_:)), #selector(previousTab(_:)),
              #selector(focusLeft(_:)), #selector(focusRight(_:)), #selector(focusUp(_:)), #selector(focusDown(_:)),
-             #selector(find(_:)), #selector(findOlder(_:)), #selector(findNewer(_:)): return tabs.current != nil
+             #selector(find(_:)), #selector(findOlder(_:)), #selector(findNewer(_:)): return tabs.front != nil
         default: return true
         }
     }

@@ -4,6 +4,8 @@ import SwiftUI
 struct AppearanceSettings: View {
     @State private var appearance = Preferences.appearance
     @State private var scheme = Preferences.colorScheme
+    @State private var schemes = ColorScheme.all
+    @State private var problem: String?
     @Environment(\.colorScheme) private var shown
     @State private var icon = AppIcon.current
     @State private var family = Preferences.textFamily
@@ -35,16 +37,6 @@ struct AppearanceSettings: View {
                 .onChange(of: icon) { _, value in AppIcon.current = value }
             }
 
-            Section("Theme") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
-                    ForEach(ColorScheme.all, id: \.id) { choice in
-                        ThemeChoice(scheme: choice, dark: shown == .dark, isSelected: scheme == choice.id) { scheme = choice.id }
-                    }
-                }
-                .padding(.vertical, 6)
-                .onChange(of: scheme) { _, value in Preferences.colorScheme = value }
-            }
-
             Section {
                 Picker("Font", selection: $family) {
                     Text("Default (Fira Code)").tag(String?.none)
@@ -61,6 +53,8 @@ struct AppearanceSettings: View {
                     }
                 }
                 .onChange(of: size) { _, value in Preferences.textSize = value }
+                // ⌘+ and ⌘− change it too.
+                .onReceive(NotificationCenter.default.publisher(for: Preferences.textChanged)) { _ in size = Preferences.textSize }
                 LabeledContent("Line spacing") {
                     HStack(spacing: 10) {
                         Slider(value: $spacing, in: Preferences.lineSpacings)
@@ -96,6 +90,53 @@ struct AppearanceSettings: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
+
+            Section("Theme") {
+                LabeledContent {
+                    Button("Add Theme…") { addTheme() }
+                } label: {
+                    SettingLabel(title: "Your own", detail: "A theme file from Ghostty or iTerm2. Each is for dark or light mode, and Whir’s own colours show in the other.")
+                }
+                .alert("That theme can’t be used", isPresented: .constant(problem != nil)) {
+                    Button("OK") { problem = nil }
+                } message: {
+                    Text(problem ?? "")
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
+                    ForEach(schemes, id: \.id) { choice in
+                        ThemeChoice(scheme: choice, dark: shown == .dark, isSelected: scheme == choice.id) { scheme = choice.id }
+                            .contextMenu {
+                                if ThemeFiles.isAdded(choice) {
+                                    Button("Remove Theme") {
+                                        if scheme == choice.id { scheme = ColorScheme.whir.id }
+                                        ThemeFiles.remove(choice)
+                                        schemes = ColorScheme.all
+                                    }
+                                }
+                            }
+                    }
+                }
+                .padding(.vertical, 6)
+                .onChange(of: scheme) { _, value in Preferences.colorScheme = value }
+            }
+        }
+    }
+
+    private func addTheme() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        guard panel.runModal() == .OK else { return }
+        do {
+            let added = try panel.urls.map(ThemeFiles.add)
+            schemes = ColorScheme.all
+            if let last = added.last {
+                // Chosen already, only its colours are new.
+                if scheme == last { Preferences.repaintEverything() } else { scheme = last }
+            }
+        } catch {
+            schemes = ColorScheme.all
+            problem = error.localizedDescription
         }
     }
 

@@ -18,6 +18,8 @@ struct Layout: Codable, Equatable {
         var editing: String?
         /// The agent in front, and its conversation.
         var agent: Conversation?
+        /// How its program asked to be started again.
+        var resume: Resume?
     }
 
     /// A pane, or a split and its two halves.
@@ -96,6 +98,7 @@ struct Layout: Codable, Equatable {
                         pane.shell = nil
                     } else {
                         pane.agent = nil
+                        pane.resume = nil
                     }
                 }
                 guard ShortID.isOne(pane.id, "p"), ids.insert(pane.id).inserted else { return nil }
@@ -151,6 +154,7 @@ extension Layout.Node {
                 pane.editor = terminal.editor?.program
                 pane.editing = terminal.editor?.file
                 pane.agent = terminal.conversation
+                pane.resume = terminal.resume
             } else if let browser = panel.browser {
                 pane.kind = .browser
                 pane.address = browser.web.url?.absoluteString
@@ -200,10 +204,12 @@ extension Layout.Node {
         case .terminal:
             // A shell cut off by a restart starts again, and so does its agent,
             // in the folder it keeps its conversations by.
-            let reopening = pane.shell == nil && agents ? pane.agent.flatMap { agent in
-                agent.command.map { (agent.folder, $0) }
-            } : nil
-            let folder = reopening.map(\.0).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
+            let isThere = { FileManager.default.fileExists(atPath: $0) }
+            let returns = pane.shell == nil && agents
+            let resume = returns ? pane.resume.flatMap { isThere($0.folder) ? $0 : nil } : nil
+            let reopening = resume.flatMap { resume in resume.command.map { (resume.folder, $0) } }
+                ?? (returns ? pane.agent.flatMap { agent in agent.command.map { (agent.folder, $0) } } : nil)
+            let folder = reopening.map(\.0).flatMap { isThere($0) ? $0 : nil }
             let terminal = TerminalView(directory: folder ?? pane.folder, resuming: pane.shell)
             if let editor = pane.editor, let file = pane.editing, pane.shell != nil { terminal.editor = (editor, file) }
             terminal.earlier = earlier[pane.id]

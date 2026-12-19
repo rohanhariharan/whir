@@ -23,6 +23,7 @@ final class Session: NSView {
 
     /// A program in one of the panels asked for a notification.
     var onNotification: ((TerminalView, _ title: String, _ body: String) -> Void)?
+    var onLongCommand: ((LongCommand, TerminalView) -> Void)?
 
     /// Asked before closing panels by hand: it calls back if they should go.
     var askBeforeClosing: (([PanelView], @escaping () -> Void) -> Void)?
@@ -167,6 +168,10 @@ final class Session: NSView {
         panel.terminal?.onNotification = { [weak self, weak panel] title, body in
             guard let self, let terminal = panel?.terminal else { return }
             self.onNotification?(terminal, title, body)
+        }
+        panel.terminal?.onLongCommand = { [weak self, weak panel] command in
+            guard let self, let terminal = panel?.terminal else { return }
+            self.onLongCommand?(command, terminal)
         }
         panel.terminal?.onOpenPage = { [weak self, weak panel] url in
             guard let self, let panel else { return }

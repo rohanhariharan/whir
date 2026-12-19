@@ -637,6 +637,11 @@ def background(site):
     check("  even one of ours", lambda: has(whir("bg", "npm", "audit", "--json", status=2), "whir bg -- "))
     check("nothing to run", lambda: has(whir("bg", "--", " ", status=2), "say what to run"))
     check("a folder that isn't there", lambda: has(whir("bg", "--cwd", "/nope", "--", "ls", status=1), "no folder"))
+    # Pressed any sooner, it stops the typing and not the program.
+    for _ in range(100):
+        if any(pane.get("program") == "sleep" for space in json.loads(whir("list", "--json")) for session in space["sessions"]
+               for pane in session["panes"] if pane["id"] == plain): break
+        time.sleep(0.05)
     whir("key", plain, "ctrl-c")
     check("can be typed to", lambda: has(whir("wait", plain), "exit code 130"))
     time.sleep(0.8)

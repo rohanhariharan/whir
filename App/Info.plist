@@ -9,11 +9,45 @@
 	<key>CFBundleIconName</key><string>Whir</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
-	<key>CFBundleShortVersionString</key><string>0.4</string>
+	<key>CFBundleShortVersionString</key><string>0.5</string>
 	<key>CFBundleVersion</key><string>0</string>
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<!-- The public half of the key updates are signed with: Scripts/sign-update.swift. -->
+	<key>WhirUpdateKey</key><string>lpsPSccN9s3QiQ97Q4clvjp9CUv3ziOBlpMaoA9S5ec=</string>
+	<!-- What it can open when it is the default terminal. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Script</string>
+			<key>CFBundleTypeRole</key><string>Shell</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.unix-executable</string>
+				<string>com.apple.terminal.shell-script</string>
+				<string>public.shell-script</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>Folder</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>None</string>
+			<key>LSItemContentTypes</key>
+			<array><string>public.folder</string></array>
+		</dict>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>Remote login</string>
+			<key>CFBundleTypeRole</key><string>Shell</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>CFBundleURLSchemes</key>
+			<array><string>ssh</string></array>
+		</dict>
+	</array>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<!-- The browser opens plain http pages, as any browser does. -->
 	<key>NSAppTransportSecurity</key>

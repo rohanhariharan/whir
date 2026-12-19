@@ -103,6 +103,8 @@ A panel closes when its shell exits, wherever it is.
 | scroll | the wheel, `⇧Page Up` and `⇧Page Down`, `⌘Home` and `⌘End` |
 | find | `⌘F`, then `Return` for older and `⇧Return` for newer |
 | open a link | `⌘` click |
+| clear the screen and its history | `⌥⌘K` |
+| bigger, smaller, usual size | `⌘+`, `⌘-`, `⌘0`; in a browser or document they zoom the page |
 
 Lines the terminal wrapped are copied as one. Files paste and drop as paths
 quoted for the shell.
@@ -159,6 +161,8 @@ With every pane closed the window stays open on a start page: `⌘T` for a new t
 `⇧⌘T` for what you closed, or a bookmark, which opens a tab of its own. `⌘W` there
 closes the window.
 
+`⇧⌘]` and `⇧⌘[` go to the next and previous session, and `⌘1` to `⌘9` straight to one.
+
 `⌘K` opens the command palette: type to go to any pane, type a saved command
 into this one, run anything from the menus, open a page of Settings or change
 theme. Return does the top match.
@@ -182,8 +186,10 @@ waiting. An agent that goes from working straight to idle counts as finished.
 `⇧⌘A` goes to the next agent waiting for you.
 
 While you are in another app, a notification says when an agent needs you, finishes
-or fails. Press it to go to that pane. Any program can ask for one with OSC 9 or
-777. macOS asks once whether Whir may; Settings → Notifications turns them off.
+or fails, and when a command that ran for over 30 seconds ends (in zsh, or a shell
+that marks its commands with OSC 133). Press it to go to that pane. Any program can
+ask for one with OSC 9 or 777. macOS asks once whether Whir may; Settings →
+Notifications turns them off.
 
 `⇧⌘T` brings back the last pane or session you closed, up to ten of them: in
 its place, in its folder, with what it showed, and with Claude Code or OpenCode
@@ -254,6 +260,7 @@ whir read p2 --lines 200
 whir wait p2                     # until it is done or needs an answer
 whir wait --any                  # the next of your background tasks to finish
 whir follow p2                   # print its output as it comes
+whir events --json               # a line for everything that happens in the panes
 whir browser open localhost:3000
 whir browser snapshot            # the page as an outline, with refs
 whir browser click e4
@@ -281,27 +288,50 @@ in Whir's browser. Settings → Agents turns commands off.
 ## Settings
 
 `⌘,` opens them. Appearance picks light, dark or whatever the Mac is using, a
-theme (Whir, Catppuccin, Tokyo Night, Gruvbox, Rosé Pine, Solarized,
-Everforest, Kanagawa, One, GitHub, Ayu or Flexoki, each in a dark and a light
-version), and the terminal's font, size, line spacing and ligatures. Box lines and prompt arrows are
+theme (27 of them, each in a dark and a light version), and the terminal's font, size, line spacing and ligatures. Box lines and prompt arrows are
 always drawn from the bundled Fira Code, so they join up in any font. The icon
 in the Dock is a white pinwheel on the gradient, or one in colour on black while
 the Mac is in dark mode. If an icon style such as clear is chosen in System
 Settings, on macOS 26 and later, it follows that instead. You can also keep it
-light, dark or glass, which lasts until Whir quits. Keyboard lists every shortcut. Agents
+light, dark or glass, which lasts until Whir quits. Keyboard lists every shortcut:
+press one of Whir's own to change it, or Delete to leave it without keys. Agents
 installs the guide that `whir skill install` does.
+
+Add Theme takes a theme file from Ghostty or iTerm2. A file is one look, so it is the
+dark or the light half; add "Name Dark" and "Name Light" and they become one theme.
+Right-click one you added to remove it. They are kept in
+`~/Library/Application Support/whir/themes`.
+
+## Drop-down terminal
+
+Turn it on in Settings → Keyboard, and ⌥` brings a terminal down over whatever app
+you are in, full screen ones too. The same keys, or a click elsewhere, put it away,
+and what runs in it carries on. Whir has to be open. Drag its lower edge to change
+its height.
+
+## Default terminal
+
+Settings → Behavior makes Whir the app that opens scripts from Finder and `ssh://`
+links, and gives that back to Terminal. A script from the internet asks before it
+runs. An ssh link can only name a person, a computer and a port. Folders open in Whir
+from Finder's Open With.
 
 ## Updates
 
 Once a day Whir reads [ptype.app/whir.json](https://ptype.app/whir.json), which
 holds the newest version number. If it is newer than yours, a button in the
-sidebar opens the download page. Nothing is downloaded or installed for you, and
-the request says only that it comes from Whir. Settings → Behavior shows your
+sidebar goes to Settings → Behavior, where Update and Restart gets it and opens it
+around the same terminals. Nothing is downloaded until you press that, and it is
+installed only if it was signed with the key this copy knows. A copy without a key, or
+one that isn't somewhere it can be replaced, opens the download page instead. The
+daily request says only that it comes from Whir. Settings → Behavior shows your
 version, checks at once, and can turn the daily check off. A copy run from source
 has no version, so it never checks.
 
-To release: raise the version in `App/Info.plist`, publish the zip, then change
-the number in `whir.json` last.
+To release: raise the version in `App/Info.plist`, publish the zip, then put what
+`swift Scripts/sign-update.swift <version> <zip>` prints in `whir.json` last. The key
+is made once with `swift Scripts/sign-update.swift new-key`; what that prints goes in
+`App/Info.plist` as `WhirUpdateKey`.
 
 ## Documents
 
@@ -473,8 +503,8 @@ number, and `Layout` is the same tree, written down to come back to.
 ## Not yet
 
 - terminals that run on another machine
-- reopening programs that report how themselves (OSC 7577), and agents other
-  than Claude Code and OpenCode
+- reopening agents that don't say how (OSC 7577), other than Claude Code and
+  OpenCode
 
 ## Licence
 

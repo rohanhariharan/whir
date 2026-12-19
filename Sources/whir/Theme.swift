@@ -135,8 +135,13 @@ struct ColorScheme: Equatable {
         light: Variant(pane: 0xfdfcfa, ink: 0x1d1d1f, cursor: 0x2f6bb0, selection: 0xbfd5f3, named: Palette.whir(dark: false))
     )
 
-    static let all: [ColorScheme] = [
-        whir,
+    /// Whir's, then those you added.
+    static private(set) var all = builtIn + ThemeFiles.load()
+    static func reload() { all = builtIn + ThemeFiles.load() }
+
+    static let builtIn = [whir] + (classic + more).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+
+    private static let classic: [ColorScheme] = [
         ColorScheme(
             id: "catppuccin", name: "Catppuccin",
             dark: Variant(pane: 0x1e1e2e, ink: 0xcdd6f4, cursor: 0xf5e0dc, selection: 0x45475a, named: [

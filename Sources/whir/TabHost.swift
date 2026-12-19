@@ -248,6 +248,7 @@ final class TabHost: NSView {
             guard let self, let session else { return }
             self.notify(for: terminal, in: session, title: title, body: body)
         }
+        session.onLongCommand = { [weak self] in self?.notify(of: $0, from: $1) }
         content.addSubview(session)
     }
 
@@ -319,7 +320,7 @@ final class TabHost: NSView {
     }
 
     var terminals: [TerminalView] {
-        (workspaces.flatMap(\.sessions) + tasks.compactMap(\.shelf)).flatMap { $0.allPanels() }.compactMap(\.terminal)
+        (workspaces.flatMap(\.sessions) + tasks.compactMap(\.shelf) + [dropped].compactMap { $0 }).flatMap { $0.allPanels() }.compactMap(\.terminal)
     }
 
     /// Programs somebody might miss, each once, in the order they are seen.
@@ -335,7 +336,7 @@ final class TabHost: NSView {
 
     func endEverything() {
         refreshTimer?.invalidate()
-        let all = workspaces.flatMap(\.sessions) + tasks.compactMap(\.shelf)
+        let all = workspaces.flatMap(\.sessions) + tasks.compactMap(\.shelf) + [dropped].compactMap { $0 }
         // Nothing is put away now.
         tasks = []
         for session in all { session.tearDown() }
@@ -350,7 +351,7 @@ final class TabHost: NSView {
     }
 
     func openProject() {
-        guard let session = current, let panel = session.focused else { return }
+        guard let session = front, let panel = session.focused else { return }
         let folder = panel.content.workingDirectory ?? ""
         // In a worktree, everything the agent there has done; one that is open
         // already stays as it was left.
@@ -389,6 +390,7 @@ final class TabHost: NSView {
         for session in workspaces.flatMap(\.sessions) {
             if let panel = session.allPanels().first(where: { $0.id == id }) { return (session, panel) }
         }
+        if let dropped, let panel = dropped.allPanels().first(where: { $0.id == id }) { return (dropped, panel) }
         for task in tasks where task.panel.id == id { if let shelf = task.shelf { return (shelf, task.panel) } }
         return nil
     }
@@ -396,6 +398,7 @@ final class TabHost: NSView {
     /// Bring a panel on screen and give it the keyboard.
     func reveal(_ panel: PanelView, in session: Session) {
         guard let place = place(of: session) else {
+            if session === dropped { DropDown.shared.show(); session.focus(panel); return }
             if let task = task(of: panel) { open(task) }
             return
         }
@@ -549,7 +552,7 @@ final class TabHost: NSView {
         func walk(_ menu: NSMenu, _ path: String) {
             for item in menu.items where !item.isSeparatorItem && !item.isHidden {
                 if let sub = item.submenu { walk(sub, menu === NSApp.mainMenu ? sub.title : path); continue }
-                guard let action = item.action, action != #selector(AppDelegate.showPalette(_:)) else { continue }
+                guard let action = item.action, action != #selector(AppDelegate.showPalette(_:)), action != #selector(AppDelegate.goToSession(_:)) else { continue }
                 if let validator = item.target as? NSMenuItemValidation, !validator.validateMenuItem(item) { continue }
                 let title = item.title.trimmingCharacters(in: CharacterSet(charactersIn: "…"))
                 items.append(PaletteItem(title: title, detail: path, symbol: "command", shortcut: item.shortcutText) { [weak item] in
@@ -687,13 +690,52 @@ final class TabHost: NSView {
     /// A program asked for one itself. An agent that reports its state has said
     /// it that way already.
     private func notify(for terminal: TerminalView, in session: Session, title: String, body: String) {
-        let isInView = NSApp.isActive && window?.isKeyWindow == true && session === current
+        let isInView = session === front && (session === dropped || NSApp.isActive && window?.isKeyWindow == true)
         guard !terminal.isReporting, !isInView, let pane = terminal.paneID,
               Date().timeIntervalSince(lastNotes[pane] ?? .distantPast) > 1 else { return }
         let title = AgentRecords.clean(title), body = AgentRecords.clean(body)
         guard !title.isEmpty || !body.isEmpty else { return }
         lastNotes[pane] = Date()
         Notifier.shared.post(.init(pane: pane, title: title.isEmpty ? terminal.program ?? terminal.title : title, body: body))
+    }
+
+    /// A command took long enough that you went to do something else.
+    private func notify(of command: LongCommand, from terminal: TerminalView) {
+        guard !NSApp.isActive, !terminal.hasKeyboard, Notifier.shared.tellsOfCommands, let pane = terminal.paneID else { return }
+        let failed = command.exitCode.map { $0 != 0 } ?? false
+        let folder = terminal.session.workingDirectory().map { " in \(($0 as NSString).abbreviatingWithTildeInPath)" } ?? ""
+        Notifier.shared.post(.init(
+            pane: pane, title: "\(command.program ?? "A command") \(failed ? "failed" : "finished")",
+            body: (failed ? "Exit code \(command.exitCode!) after " : "After ") + command.length + folder
+        ))
+    }
+
+    // MARK: - Drop-down
+
+    /// The session in the drop-down terminal, once there has been one.
+    private(set) var dropped: Session?
+    /// The session the keyboard is in.
+    var front: Session? { dropped?.window?.isKeyWindow == true ? dropped : current }
+
+    func drop() -> Session {
+        let session = Session(frame: content.bounds, panel: PanelView(TerminalView(directory: nil)))
+        adopt(session)
+        session.removeFromSuperview()
+        session.onEmpty = { [weak self, weak session] _ in
+            DropDown.shared.hide()
+            session?.tearDown()
+            session?.removeFromSuperview()
+            self?.dropped = nil
+        }
+        dropped = session
+        return session
+    }
+
+    /// As Whir quits and the rest stays: a shell nobody is using isn't kept.
+    func endIdleDrop() {
+        guard let session = dropped, session.allPanels().compactMap(\.terminal).allSatisfy({ $0.session.foregroundProgram() == nil && $0.session.backgroundPrograms().isEmpty }) else { return }
+        dropped = nil
+        session.tearDown()
     }
 
     /// The session on screen in the front window has been seen.
@@ -716,9 +758,9 @@ final class TabHost: NSView {
 
     @objc private func windowBecameKey(_ notification: Notification) { markSeenIfVisible() }
 
-    func selectNext() {
+    func selectNext(by step: Int = 1) {
         guard let workspace = workspaces[safe: activeWorkspace], workspace.sessions.count > 1 else { return }
-        select(workspace: activeWorkspace, session: (workspace.selected + 1) % workspace.sessions.count)
+        select(workspace: activeWorkspace, session: (workspace.selected + step + workspace.sessions.count) % workspace.sessions.count)
     }
 
     func closeCurrentSession() {
@@ -727,7 +769,7 @@ final class TabHost: NSView {
 
     /// ⌘W: the pane in front, or its session if it is the last one there.
     func closePaneAsking() {
-        guard let session = current, let panel = session.focused else { return }
+        guard let session = front, let panel = session.focused else { return }
         askToClose([panel]) { [weak session, weak panel] in session?.close(panel) }
     }
 
@@ -751,18 +793,19 @@ final class TabHost: NSView {
                 programs.append(name)
             }
         }
-        guard Preferences.asksBeforeClosing, !programs.isEmpty, let window else { return then() }
+        guard Preferences.asksBeforeClosing, !programs.isEmpty, let window = panels.first?.window ?? window else { return then() }
 
-        let whole = current.map { session in panels.count > 1 || session.allPanels().count == 1 } ?? false
+        let whole = front.map { session in panels.count > 1 || session.allPanels().count == 1 } ?? false
         let alert = NSAlert()
         alert.messageText = whole ? "Close this session?" : "Close this pane?"
         let shown = programs.count > 4 ? programs.prefix(3) + ["\(programs.count - 3) more"] : programs[...]
-        // Claude Code and OpenCode come back in their conversations; nothing
-        // else that was running comes back at all.
-        let resumable = programs.allSatisfy(Conversation.agents.contains)
+        // Agents come back in their conversations, and programs that said how
+        // they start again do; nothing else that was running does.
+        let returning = panels.compactMap { $0.terminal }.filter { $0.resume != nil }.compactMap(\.program)
+        let resumable = programs.allSatisfy { Conversation.agents.contains($0) || returning.contains($0) }
         alert.informativeText = "\(ListFormatter.localizedString(byJoining: Array(shown))) \(programs.count == 1 ? "is" : "are") still running, "
-            + "and closing stops \(programs.count == 1 ? "it" : "them"). ⇧⌘T brings the \(whole ? "session" : "pane") back"
-            + (resumable ? ", with the conversation." : ", but not what was running.")
+            + "and closing stops \(programs.count == 1 ? "it" : "them"). You can bring the \(whole ? "session" : "pane") back"
+            + (resumable ? ", as it was." : ", but not what was running.")
         alert.addButton(withTitle: "Close")
         alert.addButton(withTitle: "Cancel")
         alert.showsSuppressionButton = true
@@ -933,7 +976,7 @@ final class TabHost: NSView {
         let waiting = others.contains { $0.activity?.state == .blocked }
         railToggle.highlighted = !sidebarVisible && waiting
 
-        for panel in current?.allPanels() ?? [] { panel.refreshHeading() }
+        for panel in [current, dropped].compactMap({ $0 }).flatMap({ $0.allPanels() }) { panel.refreshHeading() }
         noteConversations()
         saveLayout()
     }

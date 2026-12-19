@@ -12,12 +12,17 @@ final class Notifier: NSObject, ObservableObject, UNUserNotificationCenterDelega
 
     static let shared = Notifier()
     private static let key = "whir.notifications"
+    private static let commandsKey = "whir.notifications.commands"
 
     @Published var isOn = UserDefaults.standard.object(forKey: key) as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(isOn, forKey: Self.key)
             if isOn { askPermission() } else { center?.removeAllDeliveredNotifications() }
         }
+    }
+    /// Also when a command that ran for a while ends.
+    @Published var tellsOfCommands = UserDefaults.standard.object(forKey: commandsKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(tellsOfCommands, forKey: Self.commandsKey) }
     }
     /// macOS has been told not to show any from Whir.
     @Published private(set) var isBlocked = false

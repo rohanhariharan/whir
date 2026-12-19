@@ -15,6 +15,8 @@ enum Client {
         case "help", "--help", "-h":
             print(words.dropFirst().first == "browser" ? browserHelp : words.dropFirst().first == "json" ? jsonHelp : help)
             return 0
+        case "resume" where words.count == 2:
+            return fail(Resume.run(words[1]), 1)
         case "version", "--version", "-v":
             return showVersion(json: json != nil)
         case "doctor":
@@ -56,6 +58,8 @@ enum Client {
             guard Control.write(Data((json != nil ? (response.json ?? "{}") + "\n" : response.text).utf8), to: STDOUT_FILENO) else { return 0 }
         }
         guard let response = last else { return 1 }
+        // It has said all it had to, a line at a time.
+        if words.first == "events", response.error == nil { return response.status }
 
         if let error = response.error {
             if json != nil, let data = try? JSONEncoder().encode(["error": error]) { print(String(decoding: data, as: UTF8.self)) }
@@ -173,6 +177,8 @@ enum Client {
                                             the background, telling you about each once
       follow <pane> [--lines n]             print what it prints until it is done
             --timeout seconds
+      events [pane...]                      a line for everything that happens, as it does
+            --timeout seconds
       worktree new <branch> [-- command]    a copy of the project on its own branch; prints a pane
             --from branch  --focus
       worktree                              every copy, and what isn't merged yet
@@ -211,6 +217,10 @@ enum Client {
                        command, name? and logPath?
                        state: finished, failed, waiting, idle, running, closed
       follow           a line of {pane, text} for each piece, then what wait prints
+      events           a line for each: {event, pane, time, ...}
+                       opened {kind, title, directory}   closed   focused
+                       state {state, message?}   program {program?}
+                       command {exitCode?}, when one ends in a shell that says
       read             {pane, text}
       log              {pane, logPath}
       list             [{id, name, sessions: [{id, visible, panes: [{id, kind, title,

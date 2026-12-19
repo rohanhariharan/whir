@@ -202,7 +202,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         }
         addSubview(agentsButton)
         update.isHidden = true
-        update.onClick = { MainActor.assumeIsolated { Updates.shared.openPage() } }
+        update.onClick = { MainActor.assumeIsolated { SettingsWindow.shared.show(page: .behavior) } }
         addSubview(update)
         background.onOpen = { [weak self] in self?.onOpenTask?($0) }
         background.onEnd = { [weak self] in self?.onEndTask?($0) }

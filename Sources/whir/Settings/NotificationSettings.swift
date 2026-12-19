@@ -18,6 +18,14 @@ struct NotificationSettings: View {
                         detail: "When an agent needs you, finishes or fails while you’re in another app, or a program asks to show one."
                     )
                 }
+                if notifier.isOn {
+                    Toggle(isOn: $notifier.tellsOfCommands) {
+                        SettingLabel(
+                            title: "Long commands",
+                            detail: "When a command that ran for over \(Int(LongCommand.least)) seconds ends while you’re in another app. Needs zsh or fish."
+                        )
+                    }
+                }
                 if notifier.isOn, notifier.isBlocked {
                     LabeledContent("Turned off for Whir in System Settings") {
                         Button("Open System Settings") { notifier.openSystemSettings() }

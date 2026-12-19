@@ -21,9 +21,8 @@ enum ProgramIcon {
     }
 
     private static func resolve(program: String?, size: CGFloat, color: NSColor) -> NSImage? {
-        guard let program, !program.isEmpty else {
-            return symbolImage("terminal", size: size, color: color)
-        }
+        // An idle shell goes by no name.
+        guard let program, !program.isEmpty else { return terminal(size: size, color: color) }
 
         if program == "project" { return symbolImage("arrow.triangle.branch", size: size, color: color) }
         if program == "document" { return symbolImage("doc.text", size: size, color: color) }
@@ -31,18 +30,23 @@ enum ProgramIcon {
         if program == "browser" { return symbolImage("globe", size: size, color: color) }
         if let custom = userIcon(for: program) { return custom }
 
-        // A shell has no app of its own, so it wears Terminal's.
-        if isShell(program), let terminal = NSWorkspace.shared.urlForApplication(
-            withBundleIdentifier: "com.apple.Terminal"
-        ) {
-            return NSWorkspace.shared.icon(forFile: terminal.path)
-        }
+        if isShell(program) { return terminal(size: size, color: color) }
 
         if let app = application(matching: program) {
             return NSWorkspace.shared.icon(forFile: app.path)
         }
         if let logo = logo(of: program) { return logo }
-        return symbolImage(symbol(for: program), size: size, color: color)
+        guard let symbol = symbol(for: program) else { return terminal(size: size, color: color) }
+        return symbolImage(symbol, size: size, color: color)
+    }
+
+    /// A shell has no app of its own, so it wears Terminal's. So does anything
+    /// nothing is known about.
+    private static func terminal(size: CGFloat, color: NSColor) -> NSImage? {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
+            return symbolImage("terminal", size: size, color: color)
+        }
+        return NSWorkspace.shared.icon(forFile: app.path)
     }
 
     /// The logo of a coding agent, which comes with Whir: most have no app.
@@ -135,10 +139,8 @@ enum ProgramIcon {
             .contains(program.lowercased())
     }
 
-    static func symbol(for program: String?) -> String {
-        guard let name = program?.lowercased(), !name.isEmpty else { return "terminal" }
-
-        switch name {
+    private static func symbol(for program: String) -> String? {
+        switch program.lowercased() {
         case "vim", "nvim", "vi", "emacs", "hx", "helix": return "pencil.line"
         case "htop", "top", "btop", "nvtop": return "chart.bar.xaxis"
         case "opencode", "oc": return "sparkles"
@@ -154,8 +156,7 @@ enum ProgramIcon {
         case "less", "more", "bat": return "doc.plaintext"
         case "npm", "pnpm", "yarn": return "shippingbox"
         case "man": return "book"
-        case "zsh", "bash", "fish", "sh", "dash", "nu": return "apple.terminal"
-        default: return "terminal"
+        default: return nil
         }
     }
 }

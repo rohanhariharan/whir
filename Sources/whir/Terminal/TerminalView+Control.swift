@@ -47,6 +47,19 @@ extension TerminalView {
         _ = ghostty?.paste(text, fromClipboard: false, confirmed: true)
     }
 
+    /// A program that has the whole screen looks after it itself.
+    var canClear: Bool { isReady && ghostty?.isFullScreen == false }
+
+    func clear() {
+        guard canClear else { return }
+        let isAtPrompt = session.foregroundProgram() == nil
+        ghostty?.clear(keepingLine: !isAtPrompt)
+        session.clear(keepingLine: !isAtPrompt)
+        // ⌃L, for the shell to draw its prompt again with what you had typed.
+        if isAtPrompt { session.write([12]) }
+        requestRender()
+    }
+
     func press(_ key: KeyName) {
         exitCode = nil
         let bytes = ghostty?.encode(
