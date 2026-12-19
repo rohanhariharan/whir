@@ -7,7 +7,7 @@ import Combine
 @MainActor
 final class Updates: ObservableObject {
     static let shared = Updates()
-    static let page = URL(string: "https://ptype.app/#download")!
+    static let page = URL(string: "https://ptype.app/whir/#download")!
 
     /// This app's version. Nil when it was run from source, which has none.
     let version: String?

@@ -22,7 +22,7 @@ free and open source, under the [MIT licence](LICENSE).
 
 ## Get it
 
-Download it from [ptype.app](https://ptype.app/#download), or build it from
+Download it from [ptype.app](https://ptype.app/whir/#download), or build it from
 source, below. It needs macOS 14 or later, on Apple silicon or Intel.
 
 Whir isn't signed by Apple yet, so macOS blocks the download the first time. Open
