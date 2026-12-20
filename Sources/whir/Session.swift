@@ -31,6 +31,9 @@ final class Session: NSView {
     /// Asked when a panel closes: true if it goes somewhere else instead.
     var putsAway: ((PanelView) -> Bool)?
 
+    /// Comments on a project are ready for the agent in a pane.
+    var onSendComments: ((_ text: String, _ pane: String) -> String?)?
+
     /// A panel wants to be in a session of its own.
     var onDetach: ((PanelView) -> Void)?
 
@@ -189,6 +192,11 @@ final class Session: NSView {
             guard let self, let panel else { return }
             self.open(file: file, beside: panel)
         }
+        panel.project?.onSend = { [weak self] text, pane in
+            // Nil is good news, so it can't stand for nobody being there too.
+            guard let send = self?.onSendComments else { return "That agent isn’t here any more." }
+            return send(text, pane)
+        }
         panel.project?.onRun = { [weak self, weak panel] command in
             guard let self, let panel else { return }
             let terminal = TerminalView(directory: panel.content.workingDirectory)
@@ -332,7 +340,7 @@ final class Session: NSView {
 
     // MARK: - Splitting
 
-    /// Without `content`, a shell in the same folder. Without `focus`, the
+    /// Without `content`, a shell in the same folder, or on the same computer. Without `focus`, the
     /// keyboard stays where it is: an agent opening a panel must not catch
     /// whatever you are typing somewhere else.
     @discardableResult
@@ -341,7 +349,7 @@ final class Session: NSView {
         focus takesFocus: Bool = true, inFront: Bool = false, share: CGFloat = 0.5
     ) -> PanelView? {
         guard let target = target ?? focused else { return nil }
-        let fresh = panel ?? PanelView(content ?? TerminalView(directory: target.content.workingDirectory))
+        let fresh = panel ?? PanelView(content ?? TerminalView(directory: target.content.workingDirectory, host: target.terminal?.host))
         zoomed = nil
         adopt(fresh)
 

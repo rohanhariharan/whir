@@ -157,13 +157,13 @@ enum Client {
 
       list                                  every workspace, session and pane
       split [right|down] [-- command]       open a pane where there is room; prints its name
-            --pane p1  --cwd folder  --focus
+            --pane p1  --cwd folder  --on computer  --focus
       open <file>                           show a file, kept up to date; prints the pane
             --right|--down  --pane p1  --focus
       diff [branch or commit]               show what has changed, kept up to date; prints the pane
             --right|--down  --pane p1  --focus
       new [-- command]                      open a session in the background
-            --workspace name  --new-workspace name  --cwd folder  --focus
+            --workspace name  --new-workspace name  --cwd folder  --on computer  --focus
       bg -- command                         run it out of sight; prints its pane
             --name words  --cwd folder  --notify
       bg                                    what is running there, and how the last ten ended
@@ -171,6 +171,7 @@ enum Client {
       send <pane> <text|-> [--enter]        type text; - reads it from a pipe
       key <pane> <key>...                   enter, up, escape, ctrl-c, shift-tab, f5 ...
       read <pane> [--lines n | --all]       the screen, or further back
+            --last                          only what the last command printed
       wait <pane> [--timeout seconds]       until it is done or needs an answer
             --text words  --quiet seconds  --exit
       wait --any [pane...]                  the first of these; with none, of what you put in
@@ -221,7 +222,7 @@ enum Client {
                        opened {kind, title, directory}   closed   focused
                        state {state, message?}   program {program?}
                        command {exitCode?}, when one ends in a shell that says
-      read             {pane, text}
+      read             {pane, text}, and with --last command? and exitCode?
       log              {pane, logPath}
       list             [{id, name, sessions: [{id, visible, panes: [{id, kind, title,
                          directory, state, focused, message?, program?, url?, file?,

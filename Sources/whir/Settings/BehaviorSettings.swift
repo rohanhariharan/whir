@@ -8,6 +8,7 @@ struct BehaviorSettings: View {
     @State private var quitting = Preferences.quitting
     @State private var opener = Preferences.fileOpener
     @State private var reopens = Preferences.reopensAgents
+    @State private var keepsRemote = Preferences.keepsRemote
     @State private var asksBeforeClosing = Preferences.asksBeforeClosing
     @State private var clipboard = Preferences.clipboardReading
 
@@ -81,6 +82,13 @@ struct BehaviorSettings: View {
                     )
                 }
                 .onChange(of: reopens) { _, value in Preferences.reopensAgents = value }
+                Toggle(isOn: $keepsRemote) {
+                    SettingLabel(
+                        title: "Keep programs running on other computers",
+                        detail: "If the connection drops, they carry on, and are there when you connect again. The other computer needs tmux 3 or newer."
+                    )
+                }
+                .onChange(of: keepsRemote) { _, value in Preferences.keepsRemote = value }
                 Toggle(isOn: $asksBeforeClosing) {
                     SettingLabel(
                         title: "Ask before closing a running program",

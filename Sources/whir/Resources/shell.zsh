@@ -15,7 +15,15 @@ if [[ -o interactive ]]; then
     # zsh writes this before anything else once a command is over.
     [[ ${PROMPT_EOL_MARK-} == *whir-end* ]] ||
       PROMPT_EOL_MARK=$'%{\e]7777;whir-end\a%}'${PROMPT_EOL_MARK-'%B%S%#%s%b'}
-    printf '\e]133;C\a'
+    # With the command itself, unless you began it with a space to keep it to
+    # yourself, as you would from zsh's history.
+    if [[ -n $1 && $1 != ' '* && ${#1} -le 2000 ]]; then
+      emulate -L zsh -o extended_glob -o no_multibyte
+      local match mbegin mend MATCH MBEGIN MEND
+      printf '\e]133;C;cmdline_url=%s\a' "${1//(#m)[^a-zA-Z0-9\/_.~-]/%${(l:2::0:)$(( [##16]#MATCH ))}}"
+    else
+      printf '\e]133;C\a'
+    fi
   }
   _whir_precmd() {
     local code=$?

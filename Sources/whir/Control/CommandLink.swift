@@ -16,7 +16,8 @@ enum CommandLink {
         return FileManager.default.fileExists(atPath: folder.appendingPathComponent(".zshenv").path) ? folder.path : nil
     }
 
-    private static func installShellStartup() {
+    /// Before the first shell opens, or it would go without.
+    static func installShellStartup() {
         guard let source = Bundle.module.url(forResource: "shell", withExtension: "zsh"),
               let script = try? Data(contentsOf: source) else { return }
         let folder = directory.deletingLastPathComponent().appendingPathComponent("zsh", isDirectory: true)
@@ -25,7 +26,6 @@ enum CommandLink {
     }
 
     static func install() {
-        installShellStartup()
         guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { return }
         let files = FileManager.default
         try? files.createDirectory(at: directory, withIntermediateDirectories: true)

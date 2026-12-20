@@ -16,7 +16,10 @@ final class FindBar: NSView, NSTextFieldDelegate {
     private let newer = ChromeButton(symbol: "chevron.down", label: "Newer match (⇧Return)")
     private let dismiss = ChromeButton(symbol: "xmark", label: "Close (Esc)")
 
-    var text: String { field.stringValue }
+    var text: String {
+        get { field.stringValue }
+        set { field.stringValue = newValue }
+    }
 
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }

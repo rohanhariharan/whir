@@ -4,7 +4,8 @@ import WebKit
 
 /// The project you are in: what has changed, its files, its history, and its
 /// pull requests if GitHub's `gh` is signed in. It only looks: nothing here
-/// changes the project.
+/// changes the project. Beside a line of a diff you can write what should be
+/// different, and send that to an agent.
 final class ProjectView: NSView, PaneContent {
     enum Tab: String, CaseIterable {
         case changes = "Changes", files = "Files", history = "History", branches = "Branches", pulls = "Pull Requests"
@@ -36,6 +37,19 @@ final class ProjectView: NSView, PaneContent {
     var onOpenFile: ((URL) -> Void)?
     /// Run this in a terminal of its own.
     var onRun: ((String) -> Void)?
+
+    // Comments: see ReviewComments.
+    struct Reviewer: Equatable {
+        var pane: String
+        var name: String
+    }
+    /// Who they could go to.
+    var reviewers: [Reviewer] = [] { didSet { if oldValue != reviewers { showReviewers() } } }
+    /// Send this to the agent in a pane. Nil if it went, or why it didn't.
+    var onSend: ((_ text: String, _ pane: String) -> String?)?
+    private(set) var hasComments = false
+    /// By project, so they outlast the pane they were written in.
+    private static var comments: [String: [[String: Any]]] = [:]
 
     let folder: String
     private(set) var repository: Repository?
@@ -69,8 +83,10 @@ final class ProjectView: NSView, PaneContent {
         page.web.onFocus = { [weak self] in self?.onFocus?() }
         page.onReady = { [weak self] in
             self?.shown = nil
+            self?.hasRestored = false
             self?.refresh()
         }
+        page.onMessage = { [weak self] in self?.heard($0) }
         page.onLink = { [weak self] in self?.follow($0) }
         back.onClick = { [weak self] in self?.goBack() }
         tabs.onChoose = { [weak self] in self?.choose(Tab.allCases[$0]) }
@@ -124,6 +140,10 @@ final class ProjectView: NSView, PaneContent {
             self.lastTook = Date().timeIntervalSince(started)
             let isUpdate = self.shown == wanted
             self.shown = wanted
+            if !self.hasRestored, let root = self.repository?.root {
+                self.hasRestored = true
+                if let kept = Self.comments[root] { self.page.run("project.restore(notes)", ["notes": kept]) }
+            }
             self.page.run("project.show(name, data, isUpdate)", ["name": page.name, "data": page.data, "isUpdate": isUpdate]) { [weak self] _ in
                 guard let self, self.shown == wanted else { return }
                 if !isUpdate, position > 0 { self.page.run("reader.restore(y)", ["y": position]) }
@@ -270,6 +290,39 @@ final class ProjectView: NSView, PaneContent {
         case "retry": shown = nil; refresh()
         default: break
         }
+    }
+
+    // MARK: - Comments
+
+    private var hasRestored = false
+
+    private func heard(_ message: [String: Any]) {
+        guard let notes = message["notes"] as? [[String: Any]] else { return }
+        let comments = notes.compactMap(ReviewComment.init)
+        if let pane = message["send"] as? String {
+            guard !comments.isEmpty, let onSend else { return }
+            if let problem = onSend(ReviewComment.message(comments), pane) { complain(problem) } else { page.run("project.sent()") }
+        } else if message["copy"] != nil {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(ReviewComment.message(comments), forType: .string)
+        } else if let root = repository?.root {
+            Self.comments[root] = notes.isEmpty ? nil : notes
+            hasComments = !comments.isEmpty
+            showReviewers()
+        }
+    }
+
+    private func showReviewers() {
+        guard hasComments else { return }
+        page.run("project.reviewers(list)", ["list": reviewers.map { ["pane": $0.pane, "name": $0.name] }])
+    }
+
+    private func complain(_ words: String) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Your comments weren’t sent"
+        alert.informativeText = words
+        alert.beginSheetModal(for: window)
     }
 
     // MARK: - PaneContent

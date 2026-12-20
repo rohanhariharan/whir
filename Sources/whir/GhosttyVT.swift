@@ -35,6 +35,8 @@ final class GhosttyVT {
     var onTitle: ((String) -> Void)?
     /// The shell started a command.
     var onCommandStart: (() -> Void)?
+    /// Where each command is, oldest first: see GhosttyVT+Commands.
+    var commands: [CommandMark] = []
     /// The shell finished a command, and perhaps said with what exit code.
     var onCommandEnd: ((Int32?) -> Void)?
 
@@ -117,6 +119,7 @@ final class GhosttyVT {
     }
 
     deinit {
+        commands = []
         pointer?.close()
         if let mouseEvent { ghostty_mouse_event_free(mouseEvent) }
         if let mouseEncoder { ghostty_mouse_encoder_free(mouseEncoder) }
@@ -172,6 +175,7 @@ final class GhosttyVT {
         let above = row > 0 ? "\u{1b}[\(row)M" : ""
         let text = keepingLine ? "\u{1b}[H\(above)\u{1b}[1;\(cursorColumn + 1)H\u{1b}[3J" : "\u{1b}[H\u{1b}[2J\u{1b}[3J"
         write(ArraySlice(text.utf8))
+        commands = []
     }
 
     func resize(cols: Int, rows: Int, cellWidth: UInt32 = 0, cellHeight: UInt32 = 0) {
@@ -671,8 +675,14 @@ private let ghosttyPromptCallback: @convention(c) (
     let object = Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue()
     switch event.kind {
     case GHOSTTY_SEMANTIC_PROMPT_PROMPT_START: object.onPrompt?()
-    case GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START: object.onCommandStart?()
-    case GHOSTTY_SEMANTIC_PROMPT_COMMAND_END: object.onCommandEnd?(event.has_exit_code ? event.exit_code : nil)
+    case GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START:
+        let line = event.command.len == 0 ? nil : String(decoding: bytes(of: event.command), as: UTF8.self)
+        object.commandStarted(line)
+        object.onCommandStart?()
+    case GHOSTTY_SEMANTIC_PROMPT_COMMAND_END:
+        let code = event.has_exit_code ? event.exit_code : nil
+        object.commandEnded(code)
+        object.onCommandEnd?(code)
     default: break
     }
 }

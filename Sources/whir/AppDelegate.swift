@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Asked even when there is something to go back to, so it is settled.
         let isNew = Preferences.needsWelcome() && before == nil
         let isTest = ProcessInfo.processInfo.environment["WHIR_BACKGROUND"] != nil
+        CommandLink.installShellStartup()
         tabs = TabHost(
             frame: frame, before: before,
             welcome: isTest ? ProcessInfo.processInfo.environment["WHIR_WELCOME"] != nil : isNew
@@ -271,6 +272,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let session = tabs.front, let panel = session.focused { tabs.detach(panel, from: session) }
     }
     @objc private func find(_ sender: Any?) { tabs.front?.focused?.showFind() }
+    @objc private func findEverywhere(_ sender: Any?) { tabs.toggleSearch() }
+    @objc private func saveLayout(_ sender: Any?) { tabs.saveSessionAsLayout() }
+    private lazy var layoutsMenu = LayoutsMenu { [weak self] in self?.tabs }
     @objc private func findOlder(_ sender: Any?) { tabs.front?.focused?.findNext(older: true) }
     @objc private func findNewer(_ sender: Any?) { tabs.front?.focused?.findNext(older: false) }
     @objc private func showSettings(_ sender: Any?) { SettingsWindow.shared.show() }
@@ -303,6 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     @objc private func showAgents(_ sender: Any?) { tabs.showAgents() }
+    @objc private func connectToComputer(_ sender: Any?) { tabs.chooseComputer() }
     @objc func showPalette(_ sender: Any?) { tabs.togglePalette() }
     @objc private func goToWaiting(_ sender: Any?) { if tabs.revealWaiting() == nil { NSSound.beep() } }
     @objc private func browserAddress(_ sender: Any?) { tabs.front?.focused?.browser?.editAddress() }
@@ -329,6 +334,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func previousTab(_ sender: Any?) { tabs.selectNext(by: -1) }
     @objc func goToSession(_ sender: NSMenuItem) { tabs.select(workspace: tabs.activeWorkspace, session: sender.tag) }
     @objc private func clearScreen(_ sender: Any?) { tabs.front?.focused?.terminal?.clear() }
+    @objc private func copyLastOutput(_ sender: Any?) { if tabs.front?.focused?.terminal?.copyLastOutput() != true { NSSound.beep() } }
+    @objc private func olderCommand(_ sender: Any?) { tabs.front?.focused?.terminal?.goToCommand(older: true) }
+    @objc private func newerCommand(_ sender: Any?) { tabs.front?.focused?.terminal?.goToCommand(older: false) }
     @objc private func bigger(_ sender: Any?) { resizeText(by: 1) }
     @objc private func smaller(_ sender: Any?) { resizeText(by: -1) }
     @objc private func actualSize(_ sender: Any?) { resizeText(by: nil) }
@@ -446,11 +454,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let fileMenu = NSMenu(title: "File")
         add(fileMenu, "Command Palette", #selector(showPalette(_:)), "k")
         add(fileMenu, "New Session", #selector(newTab(_:)), "t")
+        add(fileMenu, "Connect to Computer…", #selector(connectToComputer(_:)), "k", [.command, .shift])
         add(fileMenu, "New Workspace", #selector(newWorkspace(_:)), "n", [.command, .shift])
         add(fileMenu, "New Agent in a Worktree…", #selector(newWorktree(_:)), "n", [.command, .option])
         add(fileMenu, "Finish Worktree…", #selector(finishWorktree(_:)), "")
         add(fileMenu, "Close Session", #selector(closeTab(_:)), "W", [.command, .shift])
         add(fileMenu, "Reopen Closed Pane", #selector(reopenClosed(_:)), "T", [.command, .shift])
+        fileMenu.addItem(.separator())
+        add(fileMenu, "Save Session as Layout…", #selector(saveLayout(_:)), "")
+        fileMenu.addItem(withTitle: "Layouts", action: nil, keyEquivalent: "").submenu = layoutsMenu.menu
+        fileMenu.addItem(.separator())
         add(fileMenu, "Open File…", #selector(openDocument(_:)), "o")
         add(fileMenu, "Toggle Sidebar", #selector(toggleSidebar(_:)), "\\", [.command])
         fileItem.submenu = fileMenu
@@ -486,9 +499,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(.separator())
         add(editMenu, "Find…", #selector(find(_:)), "f")
+        add(editMenu, "Find in Every Terminal…", #selector(findEverywhere(_:)), "f", [.command, .shift])
         add(editMenu, "Find Older", #selector(findOlder(_:)), "g")
         add(editMenu, "Find Newer", #selector(findNewer(_:)), "g", [.command, .shift])
         editMenu.addItem(.separator())
+        add(editMenu, "Copy Last Output", #selector(copyLastOutput(_:)), "c", [.command, .shift])
         add(editMenu, "Clear Screen", #selector(clearScreen(_:)), "k", [.command, .option])
         editItem.submenu = editMenu
         main.addItem(editItem)
@@ -502,6 +517,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         viewMenu.items.last?.allowsKeyEquivalentWhenHidden = true
         add(viewMenu, "Smaller", #selector(smaller(_:)), "-")
         add(viewMenu, "Actual Size", #selector(actualSize(_:)), "0")
+        viewMenu.addItem(.separator())
+        add(viewMenu, "Previous Command", #selector(olderCommand(_:)), String(UnicodeScalar(NSUpArrowFunctionKey)!))
+        add(viewMenu, "Next Command", #selector(newerCommand(_:)), String(UnicodeScalar(NSDownArrowFunctionKey)!))
         viewItem.submenu = viewMenu
         main.addItem(viewItem)
 
@@ -608,11 +626,15 @@ extension AppDelegate: NSMenuItemValidation {
             return tabs.front?.focused?.split != nil
         case #selector(detachPanel(_:)): return tabs.front?.focused?.split != nil
         case #selector(reopenClosed(_:)): return tabs.canReopen
+        // In a text box these keys move the cursor.
+        case #selector(olderCommand(_:)), #selector(newerCommand(_:)):
+            return tabs.front?.focused?.terminal?.hasCommands == true && !((NSApp.keyWindow?.firstResponder as? NSTextView)?.isFieldEditor ?? false)
+        case #selector(copyLastOutput(_:)): return tabs.front?.focused?.terminal?.hasCommands == true
         case #selector(clearScreen(_:)): return tabs.front?.focused?.terminal?.canClear == true
         case #selector(goToSession(_:)): return tabs.workspaces[safe: tabs.activeWorkspace]?.sessions[safe: item.tag] != nil
         case #selector(finishWorktree(_:)): return tabs.isInWorktree
         // With every pane closed there is nothing for these to act on.
-        case #selector(splitRight(_:)), #selector(splitDown(_:)), #selector(newWorktree(_:)), #selector(showProject(_:)), #selector(closeTab(_:)), #selector(nextTab(_:)), #selector(previousTab(_:)),
+        case #selector(splitRight(_:)), #selector(splitDown(_:)), #selector(saveLayout(_:)), #selector(newWorktree(_:)), #selector(showProject(_:)), #selector(closeTab(_:)), #selector(nextTab(_:)), #selector(previousTab(_:)),
              #selector(focusLeft(_:)), #selector(focusRight(_:)), #selector(focusUp(_:)), #selector(focusDown(_:)),
              #selector(find(_:)), #selector(findOlder(_:)), #selector(findNewer(_:)): return tabs.front != nil
         default: return true

@@ -104,3 +104,55 @@ ul.rows a:hover { text-decoration: underline; }
 .center p { max-width: 340px; margin: 0; color: var(--secondary); text-wrap: balance; white-space: pre-wrap; }
 .button { margin-top: 18px; padding: 8px 18px 9px; border-radius: 9px; background: var(--ink); color: var(--pane); font-weight: 500; text-decoration: none; }
 .button:hover { opacity: 0.85; }
+
+/* ------------------------------------------------------------ comments */
+
+.plus {
+  position: absolute;
+  top: 0;
+  left: 4px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--accent);
+  cursor: default;
+}
+/* Drawn, so it is no part of the line's text. */
+.plus::before, .plus::after { content: ""; position: absolute; left: 4px; top: 8px; width: 10px; height: 2px; background: var(--pane); }
+.plus::after { transform: rotate(90deg); }
+.comment { margin: 6px 12px 8px 58px; padding: 9px 12px; border-radius: 8px; background: var(--raised); font: 13px/1.5 -apple-system, sans-serif; }
+.comment p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comment .lost { margin-bottom: 6px; color: var(--secondary); }
+.comment textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--pane);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}
+.comment textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.choices { display: flex; gap: 6px; margin-top: 7px; }
+.choices button, footer button { padding: 3px 10px 4px; border: 0; border-radius: 6px; background: var(--line); color: var(--ink); font: 12.5px -apple-system, sans-serif; }
+:is(.choices, footer) button:hover { background: color-mix(in srgb, var(--ink) 18%, var(--pane)); }
+:is(.comment textarea + .choices, footer) button:first-child { background: var(--ink); color: var(--pane); }
+footer {
+  position: fixed;
+  z-index: 2;
+  inset: auto 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--pane);
+  color: var(--secondary);
+  font-size: 12.5px;
+}

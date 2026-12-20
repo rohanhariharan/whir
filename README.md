@@ -102,6 +102,9 @@ A panel closes when its shell exits, wherever it is.
 | copy, paste, select all | `⌘C`, `⌘V`, `⌘A` |
 | scroll | the wheel, `⇧Page Up` and `⇧Page Down`, `⌘Home` and `⌘End` |
 | find | `⌘F`, then `Return` for older and `⇧Return` for newer |
+| find in every terminal | `⇧⌘F`, then `Return` to go to a line |
+| go to the command before, or after | `⌘↑`, `⌘↓` |
+| copy what the last command printed | `⇧⌘C` |
 | open a link | `⌘` click |
 | clear the screen and its history | `⌥⌘K` |
 | bigger, smaller, usual size | `⌘+`, `⌘-`, `⌘0`; in a browser or document they zoom the page |
@@ -128,6 +131,11 @@ reopen a terminal. Images have to come in the program's output: Whir won't open 
 file because a program names it. Each screen keeps up to 128 MB of them.
 
 History is kept up to about 32 MB per terminal.
+
+In zsh each finished command has a mark at the left edge: a dot if it worked, a
+red bar if it failed. The shell tells Whir what you typed, too, unless it began
+with a space. Other shells don't say where a command starts, so there `⌘↑`, `⇧⌘C`
+and the marks do nothing.
 
 Typing goes through the Mac's text input, so dead keys, input methods and the
 emoji picker work. `⌥` types accents and symbols unless Settings → Keyboard
@@ -166,6 +174,13 @@ closes the window.
 `⌘K` opens the command palette: type to go to any pane, type a saved command
 into this one, run anything from the menus, open a page of Settings or change
 theme. Return does the top match.
+
+File → Save Session as Layout keeps a session under a name: its panes, how they
+are split, the folder each is in and what to run there. It suggests whatever is
+running now. Open one from File → Layouts or the palette, and its commands run
+straight away. A pane whose folder is gone opens without running anything.
+Layouts are in `~/Library/Application Support/whir/layouts.json`, which only you
+can read; the commands are in it as plain text.
 
 ## Agents
 
@@ -257,6 +272,7 @@ whir bg -- npm run dev           # the same, out of sight
 whir send p2 "git status" --enter
 whir key p2 ctrl-c
 whir read p2 --lines 200
+whir read p2 --last              # only what its last command printed
 whir wait p2                     # until it is done or needs an answer
 whir wait --any                  # the next of your background tasks to finish
 whir follow p2                   # print its output as it comes
@@ -308,6 +324,24 @@ Turn it on in Settings → Keyboard, and ⌥` brings a terminal down over whatev
 you are in, full screen ones too. The same keys, or a click elsewhere, put it away,
 and what runs in it carries on. Whir has to be open. Drag its lower edge to change
 its height.
+
+## Other computers
+
+The globe at the foot of the sidebar, or ⇧⌘K, opens a terminal on another computer
+over ssh. It lists the ones named in `~/.ssh/config`, and takes a `user@address` or
+`user@address:port` too. Signing in happens in the pane, the way ssh always does it.
+Splitting that pane opens another on the same computer, over the same connection.
+
+If the other computer has tmux 3 or newer, shells there outlast the connection. When it
+drops, the pane stays with what was on it, what was running carries on, and Return goes
+back to it with everything it printed meanwhile. That holds when this Mac restarts too.
+Closing the pane ends the shell over there, or the next time you connect if it can't be
+reached. tmux stays out of sight: Whir uses its control mode, on a socket of its own
+(`tmux -L whir`), so scrolling, search and agent status work, and your own tmux and its
+settings aren't touched. Settings → Behavior turns this off. Without tmux you get a plain
+shell, and Return starts a new one.
+
+Marks beside commands, Copy Last Output and the project pane are for this Mac only.
 
 ## Default terminal
 
@@ -362,8 +396,13 @@ project you are in, beside the terminal:
 - Pull Requests: what is open on GitHub, with reviews, checks, comments and
   changes.
 
-It keeps up as files change, and only while it is on screen. It never changes
-the project: nothing is staged, committed or undone from here.
+Point at a line of a diff and press the `+` to say what should be different
+there. The bar at the bottom sends everything you wrote to an agent running in
+the project, as one message, or copies it. Comments that aren't sent last until
+you quit Whir.
+
+It keeps up as files change, and only while it is on screen. Whir itself never
+changes the project: nothing is staged, committed or undone from here.
 
 Only Pull Requests needs an account. It uses GitHub's own `gh`, which holds the
 sign-in. Authenticate runs `gh auth login` in a pane, and Whir never asks for
@@ -502,7 +541,7 @@ number, and `Layout` is the same tree, written down to come back to.
 
 ## Not yet
 
-- terminals that run on another machine
+- knowing what runs on another computer, and in which folder
 - reopening agents that don't say how (OSC 7577), other than Claude Code and
   OpenCode
 

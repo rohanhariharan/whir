@@ -82,6 +82,19 @@ enum Preferences {
         set { defaults.set(newValue, forKey: reopensAgentsKey) }
     }
 
+    /// Shells on other computers run in tmux, where there is one.
+    static var keepsRemote: Bool {
+        get { defaults.object(forKey: "whir.keepsRemote") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "whir.keepsRemote") }
+    }
+
+    /// Shells closed here that may still be running, by computer, to end when it
+    /// is next connected to.
+    static var leftBehind: [String: [String]] {
+        get { defaults.dictionary(forKey: "whir.leftBehind") as? [String: [String]] ?? [:] }
+        set { defaults.set(newValue.filter { !$0.value.isEmpty }.mapValues { Array($0.suffix(50)) }, forKey: "whir.leftBehind") }
+    }
+
     static var quitting: Quitting {
         get { defaults.string(forKey: quittingKey).flatMap(Quitting.init) ?? .ask }
         set { defaults.set(newValue.rawValue, forKey: quittingKey) }

@@ -10,6 +10,8 @@ struct PaletteItem {
     var symbol: String?
     var shortcut: String = ""
     var action: () -> Void
+    /// Says something, and can't be chosen.
+    var isNote = false
 }
 
 /// One box to search panes, sessions, saved commands, every menu command,
@@ -28,9 +30,14 @@ final class CommandPalette: NSView, NSTextFieldDelegate {
     private var all: [PaletteItem] = []
     private var matches: [PaletteItem] = [] { didSet { list.items = matches; selected = 0 } }
     private var selected = 0 { didSet { list.selected = selected; list.reveal(selected) } }
+    /// Finds things as you type, in place of a list that is there from the
+    /// start. It answers nil when it is sure there is nothing.
+    typealias Search = (_ words: String, _ show: @escaping ([PaletteItem]?) -> Void) -> Void
+    private let search: Search?
 
-    init(items: [PaletteItem]) {
+    init(items: [PaletteItem] = [], placeholder: String = "Go to a pane, or run a command", search: Search? = nil) {
         all = items
+        self.search = search
         super.init(frame: .zero)
         wantsLayer = true
         card.wantsLayer = true
@@ -49,7 +56,7 @@ final class CommandPalette: NSView, NSTextFieldDelegate {
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = .systemFont(ofSize: 16)
-        field.placeholderString = "Go to a pane, or run a command"
+        field.placeholderString = placeholder
         field.delegate = self
         field.cell?.usesSingleLineMode = true
         field.setAccessibilityLabel("Search")
@@ -98,6 +105,19 @@ final class CommandPalette: NSView, NSTextFieldDelegate {
     // MARK: - Searching
 
     func controlTextDidChange(_ notification: Notification) {
+        if let search {
+            let words = field.stringValue
+            selected = 0
+            search(words) { [weak self] found in
+                guard let self, self.field.stringValue == words else { return }
+                let chosen = self.selected
+                self.matches = found ?? [PaletteItem(title: "Not found", symbol: "magnifyingglass", action: {}, isNote: true)]
+                // More panes were read: stay on the line you were on.
+                if chosen < self.matches.count { self.selected = chosen }
+                self.needsLayout = true
+            }
+            return
+        }
         let query = field.stringValue.trimmingCharacters(in: .whitespaces)
         matches = query.isEmpty ? all : all
             .compactMap { item in Self.score(query, item).map { (item, $0) } }
@@ -149,6 +169,7 @@ final class CommandPalette: NSView, NSTextFieldDelegate {
     private func choose(_ index: Int) {
         guard matches.indices.contains(index) else { return }
         let item = matches[index]
+        if item.isNote { return }
         onClose?()
         // After it has gone, so what it does can take the keyboard.
         DispatchQueue.main.async { item.action() }

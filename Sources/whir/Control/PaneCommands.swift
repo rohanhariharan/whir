@@ -43,6 +43,7 @@ extension CommandRunner {
             ]
             return (names[activity.state]!, activity.message)
         }
+        if terminal.isCutOff { return ("failed", "not connected") }
         if terminal.isSettled == true { return ("idle", "") }
         return (terminal.isReporting ? "idle" : "running", "")
     }
@@ -73,6 +74,7 @@ extension CommandRunner {
                     ]
                     if !message.isEmpty { entry["message"] = message }
                     if let program = panel.terminal?.session.foregroundProgram() { entry["program"] = program }
+                    if let host = panel.terminal?.host { entry["computer"] = host.destination }
                     if let browser = panel.browser { entry["url"] = browser.address }
                     if let reader = panel.reader { entry["file"] = reader.file.path }
                     if let task = tabs.task(of: panel) { entry.merge(task.details) { $1 } }
@@ -90,7 +92,7 @@ extension CommandRunner {
                         words.append("welcome")
                     } else {
                         words.append(entry["program"] as? String ?? panel.terminal?.session.shellName ?? "shell")
-                        words.append((directory as NSString).abbreviatingWithTildeInPath)
+                        words.append(panel.terminal?.host?.destination ?? (directory as NSString).abbreviatingWithTildeInPath)
                     }
                     if panel.terminal != nil || state != "idle" { words.append(message.isEmpty ? state : "\(state): \(message)") }
                     if panel.id == call.request.pane { words.append("(this pane)") }
@@ -115,6 +117,13 @@ extension CommandRunner {
         return url.path
     }
 
+    private func computer(_ arguments: inout Arguments, _ directory: String?) throws -> RemoteHost? {
+        guard let name = try arguments.option("--on") else { return nil }
+        guard let host = RemoteHost(destination: name) else { throw CommandError("'\(name)' isn't a computer; write name, user@name or user@name:port", status: .usage) }
+        guard directory == nil else { throw CommandError("--cwd is a folder on this Mac, so it can't go with --on", status: .usage) }
+        return host
+    }
+
     private func axis(_ word: String) throws -> SplitNodeView.Axis {
         switch word {
         case "right", "horizontal": return .horizontal
@@ -133,14 +142,16 @@ extension CommandRunner {
 
     private func split(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
         var target = try stage(arguments.option("--pane").map(place) ?? here(call))
-        let directory = try directory(&arguments, call) ?? target.panel.content.workingDirectory
+        let given = try directory(&arguments, call)
+        let host = try computer(&arguments, given) ?? (given == nil ? target.panel.terminal?.host : nil)
+        let directory = given ?? target.panel.content.workingDirectory
         let focus = arguments.flag("--focus")
         let command = arguments.command()
         let side = try arguments.next().map(axis)
         try arguments.finish()
         let axis = side ?? findRoom(&target)
 
-        let terminal = TerminalView(directory: directory)
+        let terminal = TerminalView(directory: directory, host: host)
         guard let fresh = target.session.split(target.panel, axis: axis, content: terminal, focus: false) else {
             throw CommandError("could not split \(target.panel.id)")
         }
@@ -268,7 +279,8 @@ extension CommandRunner {
     private func new(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
         // With every pane closed there is no here, and this opens the first.
         let here = tabs.current == nil ? nil : try stage(here(call))
-        let directory = try directory(&arguments, call) ?? (here.map { $0.panel.content.workingDirectory } ?? call.request.directory)
+        let given = try directory(&arguments, call), host = try computer(&arguments, given)
+        let directory = given ?? (here.map { $0.panel.content.workingDirectory } ?? call.request.directory)
         let focus = arguments.flag("--focus")
         let command = arguments.command()
 
@@ -285,7 +297,7 @@ extension CommandRunner {
             workspace = tabs.appendWorkspace(named: named)
         }
 
-        let terminal = TerminalView(directory: directory)
+        let terminal = TerminalView(directory: directory, host: host)
         let session = tabs.addSession(terminal, to: workspace, show: focus)
         if let command { terminal.run(command) }
         let id = session.allPanels()[0].id
@@ -345,7 +357,8 @@ extension CommandRunner {
         }
         try arguments.finish()
         guard !keys.isEmpty else { throw CommandError("say which key", status: .usage) }
-        try await ready(terminal, call)
+        // Return is what connects a lost one again.
+        if !terminal.isCutOff { try await ready(terminal, call) }
         tabs.tasks.first { $0.terminal === terminal }?.isReported = false
         for key in keys {
             terminal.press(key)
@@ -355,6 +368,7 @@ extension CommandRunner {
     }
 
     private func ready(_ terminal: TerminalView, _ call: Call) async throws {
+        if terminal.isCutOff { throw CommandError("not connected to \(terminal.host?.destination ?? ""); `whir key \(terminal.paneID ?? "p2") enter` connects again") }
         try await poll(every: 0.05, timeout: 8, call) { terminal.isReady && terminal.pending.isEmpty ? () : nil }
     }
 
@@ -364,13 +378,23 @@ extension CommandRunner {
         guard let id = arguments.nextPane() else { throw CommandError("say which pane: whir read p2", status: .usage) }
         let panel = try place(id).panel
         let lines = try arguments.number("--lines").map { max(1, Int(min($0, 1e9))) }
-        let all = arguments.flag("--all")
+        let all = arguments.flag("--all"), last = arguments.flag("--last")
         try arguments.finish()
+        if last, all || lines != nil { throw CommandError("--last can't go with --lines or --all", status: .usage) }
         if let reader = panel.reader { throw CommandError("\(id) is a document; read the file itself: \(reader.file.path)") }
         if panel.welcome != nil { throw CommandError("\(id) is Whir's welcome page; there is nothing to read") }
         if panel.project != nil { throw CommandError("\(id) is a project; use git itself to see what it shows") }
         guard let terminal = panel.terminal else {
             throw CommandError("\(id) is a browser; use `whir browser snapshot \(id)` or `whir browser text \(id)`")
+        }
+        if last {
+            guard let output = terminal.ghostty?.lastOutput else {
+                throw CommandError("\(id) can't tell where its last command starts; use `whir read \(id) --lines 200`")
+            }
+            var json: [String: Any] = ["pane": id, "text": output.text]
+            if let line = output.mark.line { json["command"] = line }
+            if let code = output.mark.exitCode { json["exitCode"] = Int(code) }
+            return Reply(text: output.text, json: json)
         }
         let rows = terminal.ghostty?.rows ?? 24
         var text = terminal.text(lines: all ? nil : lines.map { $0 + rows } ?? rows)

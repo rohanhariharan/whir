@@ -15,11 +15,19 @@ extension TerminalView {
     /// followed by a moment of quiet, which is a prompt.
     func waitForPrompt() {
         let started = Date()
+        var connected = started, isIn = host == nil
         Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
-            guard let self else { return timer.invalidate() }
+            guard let self, !self.isCutOff else { return timer.invalidate() }
+            // Until you are signed in, it would be typed as your password.
+            if !isIn {
+                guard self.session.isConnected, !self.usesTmux || self.session.place != .nowhere else { return }
+                isIn = true
+                // However long signing in took.
+                connected = Date()
+            }
             let spoke = self.lastOutput > started
             let quiet = Date().timeIntervalSince(self.lastOutput) > 0.25
-            guard (spoke && quiet) || Date().timeIntervalSince(started) > 5 else { return }
+            guard (spoke && quiet) || Date().timeIntervalSince(connected) > 5 else { return }
             timer.invalidate()
             self.isReady = true
             let waiting = self.pending
@@ -60,7 +68,31 @@ extension TerminalView {
         requestRender()
     }
 
+    /// The command line in front, as it was typed if the shell says. Nil at a
+    /// prompt.
+    var runningCommand: String? {
+        guard host == nil, let program = session.foregroundProgram() else { return nil }
+        if let mark = ghostty?.commands.last, !mark.isOver, let line = mark.line { return line.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return program
+    }
+
+    var hasCommands: Bool { ghostty.map { !$0.commands.isEmpty && !$0.isFullScreen } ?? false }
+
+    func goToCommand(older: Bool) {
+        guard ghostty?.goToCommand(older: older) == true else { return }
+        showScrollThumb()
+        requestRender()
+    }
+
+    /// False if it printed nothing.
+    func copyLastOutput() -> Bool {
+        guard let text = ghostty?.lastOutput?.text, !text.isEmpty else { return false }
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.setString(text, forType: .string)
+    }
+
     func press(_ key: KeyName) {
+        if key.key == GHOSTTY_KEY_ENTER, reconnect() { return }
         exitCode = nil
         let bytes = ghostty?.encode(
             key: key.key, action: GHOSTTY_KEY_ACTION_PRESS, mods: key.mods,

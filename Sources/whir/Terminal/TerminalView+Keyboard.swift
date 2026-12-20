@@ -12,6 +12,8 @@ extension TerminalView: NSTextInputClient {
         // Shortcuts belong to the menus; an unclaimed one is not text.
         if flags.contains(.command) { return }
 
+        if isCutOff, [kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(event.keyCode)), reconnect() { return }
+
         let composing = hasMarkedText()
         let meta = flags.contains(.option) && Preferences.optionIsMeta
         // Control keys are never text, unless an input method is mid-word and

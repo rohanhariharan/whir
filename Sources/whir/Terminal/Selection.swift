@@ -144,6 +144,8 @@ final class TerminalSearch {
     private var search: GhosttySearch?
     /// Jump to the newest match once the first results of a new search arrive.
     private var wantsFirstMatch = false
+    /// How many newer ones to pass on the way to it.
+    private var newer = 0
 
     init?(terminal: GhosttyTerminal) {
         self.terminal = terminal
@@ -152,7 +154,8 @@ final class TerminalSearch {
 
     deinit { ghostty_search_free(search) }
 
-    func look(for text: String) {
+    func look(for text: String, newer: Int = 0) {
+        self.newer = newer
         var bytes = Array(text.utf8)
         bytes.withUnsafeMutableBufferPointer { buffer in
             var needle = GhosttyString(ptr: UnsafePointer(buffer.baseAddress), len: buffer.count)
@@ -173,9 +176,10 @@ final class TerminalSearch {
             } while status == GHOSTTY_SEARCH_STATUS_RUNNING && CACurrentMediaTime() < deadline
         } while status != GHOSTTY_SEARCH_STATUS_COMPLETE && CACurrentMediaTime() < deadline
 
-        if wantsFirstMatch, total > 0 {
+        let isDone = status == GHOSTTY_SEARCH_STATUS_COMPLETE
+        if wantsFirstMatch, total > newer || isDone && total > 0 {
             wantsFirstMatch = false
-            selectOlder()
+            for _ in 0...min(newer, total - 1) { selectOlder() }
         }
         return status != GHOSTTY_SEARCH_STATUS_COMPLETE
     }

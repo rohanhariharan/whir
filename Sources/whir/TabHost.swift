@@ -104,6 +104,7 @@ final class TabHost: NSView {
             self.refresh()
         }
 
+        sidebar.onOpenRemote = { [weak self] in self?.chooseComputer() }
         sidebar.onOpenProject = { [weak self] in self?.openProject() }
         sidebar.onSelectAgent = { [weak self] id in self?.revealAgent(id) }
         sidebar.onOpenTask = { [weak self] id in
@@ -249,6 +250,10 @@ final class TabHost: NSView {
             self.notify(for: terminal, in: session, title: title, body: body)
         }
         session.onLongCommand = { [weak self] in self?.notify(of: $0, from: $1) }
+        session.onSendComments = { [weak self] text, pane in
+            guard let self else { return "That agent isn’t here any more." }
+            return self.send(text, toAgentIn: pane)
+        }
         content.addSubview(session)
     }
 
@@ -352,6 +357,8 @@ final class TabHost: NSView {
 
     func openProject() {
         guard let session = front, let panel = session.focused else { return }
+        // Its files are on another computer.
+        guard panel.terminal?.host == nil else { return NSSound.beep() }
         let folder = panel.content.workingDirectory ?? ""
         // In a worktree, everything the agent there has done; one that is open
         // already stays as it was left.
@@ -453,7 +460,7 @@ final class TabHost: NSView {
                 if !checkout.branch.isEmpty { place += " · " + checkout.branch }
             }
             return AgentInfo(
-                id: panel.id, program: program, name: known?.name ?? program, folder: place,
+                id: panel.id, program: program, name: known?.name ?? terminal.host?.destination ?? program, folder: place,
                 activity: terminal.activity, since: terminal.activitySince
             )
         }.sorted(by: AgentInfo.order)
@@ -504,8 +511,19 @@ final class TabHost: NSView {
 
     /// Open the palette over the window, or close it if it is open.
     func togglePalette() {
-        if palette != nil { return closePalette() }
-        let palette = CommandPalette(items: paletteItems())
+        present(CommandPalette(items: paletteItems()), as: .commands)
+    }
+
+    enum PaletteKind { case commands, search, computers }
+    private var paletteKind = PaletteKind.commands
+
+    /// Asked for again it closes; the other kind takes its place.
+    func present(_ palette: CommandPalette, as kind: PaletteKind) {
+        if self.palette != nil {
+            closePalette()
+            if paletteKind == kind { return }
+        }
+        paletteKind = kind
         palette.frame = bounds
         palette.autoresizingMask = [.width, .height]
         palette.onClose = { [weak self] in self?.closePalette() }
@@ -549,8 +567,15 @@ final class TabHost: NSView {
                 self?.run(bookmark.command)
             })
         }
+        for host in RemoteHost.known() {
+            items.append(PaletteItem(title: "Connect to \(host.name)", detail: host.place, symbol: "network") { [weak self] in self?.connect(to: RemoteHost(name: host.name)) })
+        }
+        for layout in SavedLayout.all {
+            items.append(PaletteItem(title: "Open Layout: \(layout.name)", symbol: "rectangle.split.2x1") { [weak self] in self?.open(layout) })
+        }
         func walk(_ menu: NSMenu, _ path: String) {
             for item in menu.items where !item.isSeparatorItem && !item.isHidden {
+                if item.submenu?.delegate is LayoutsMenu { continue }
                 if let sub = item.submenu { walk(sub, menu === NSApp.mainMenu ? sub.title : path); continue }
                 guard let action = item.action, action != #selector(AppDelegate.showPalette(_:)), action != #selector(AppDelegate.goToSession(_:)) else { continue }
                 if let validator = item.target as? NSMenuItemValidation, !validator.validateMenuItem(item) { continue }
@@ -979,13 +1004,16 @@ final class TabHost: NSView {
         railToggle.highlighted = !sidebarVisible && waiting
 
         for panel in [current, dropped].compactMap({ $0 }).flatMap({ $0.allPanels() }) { panel.refreshHeading() }
+        for session in [current, dropped].compactMap({ $0 }) {
+            for project in session.allPanels().compactMap(\.project) where project.hasComments { project.reviewers = reviewers(for: project, in: session) }
+        }
         noteConversations()
         saveLayout()
     }
 
     private static func info(_ panel: PanelView) -> PaneInfo {
         // An idle shell is named by its folder already.
-        let program = panel.terminal.map { $0.editor?.program ?? $0.program } ?? panel.heading.program
+        let program = panel.terminal.map { $0.editor?.program ?? $0.program ?? ($0.host == nil ? nil : "ssh") } ?? panel.heading.program
         let folder = panel.terminal?.session.workingDirectory().map { (($0 as NSString).abbreviatingWithTildeInPath as NSString).lastPathComponent }
         return PaneInfo(
             id: panel.id, title: panel.content.title, detail: program == nil ? "" : folder ?? "",

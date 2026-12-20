@@ -59,6 +59,8 @@ final class TerminalView: NSView, PaneContent {
     /// The conversation of the agent in front, to open again after a restart.
     var conversation: Conversation?
     private var reported: [Resume] = []
+    /// Where commands are on the screen that is about to come back.
+    private var earlierCommands: [CommandMark.Saved] = []
     private var lastResume: (resume: Resume, seen: Date)?
     /// How to start the program in here again, if it has said. For a moment
     /// after it ends too: a restart stops programs before it stops Whir.
@@ -114,6 +116,8 @@ final class TerminalView: NSView, PaneContent {
 
     private var textObserver: NSObjectProtocol?
     private let scrollThumb = CALayer()
+    /// Beside each command on screen: filled if it worked, a red bar if not.
+    private var commandDots: [CALayer] = []
     private var scrollThumbTimer: Timer?
     private var search: TerminalSearch?
     /// How the search is going: the selected match and how many there are.
@@ -121,6 +125,20 @@ final class TerminalView: NSView, PaneContent {
 
     /// Where the shell starts. Nil is the home folder.
     private let directory: String?
+    /// The computer its shell is on. Nil is this one.
+    let host: RemoteHost?
+    /// What its shell goes by there, in tmux.
+    let far: String
+    /// That computer doesn't take commands, so it only gets a plain shell.
+    private var isPlain = false
+    /// Ended here while nobody could say so there.
+    private var ending: [String] = []
+    /// Reading what programs print, which is when the terminal answers them.
+    private var isReading = false
+    /// The connection to it ended before its shell did.
+    private(set) var isCutOff = false
+    /// It ended without getting to a prompt.
+    private var wasRefused = false
     /// A shell that is still running from before, to go back to.
     private let resumes: String?
     /// The program in front asked for a notification.
@@ -138,8 +156,10 @@ final class TerminalView: NSView, PaneContent {
     /// This terminal took the keyboard.
     var onFocus: (() -> Void)?
 
-    init(directory: String?, resuming shell: String? = nil) {
-        self.directory = directory
+    init(directory: String?, resuming shell: String? = nil, host: RemoteHost? = nil, far: String? = nil) {
+        self.directory = host == nil ? directory : nil
+        self.host = host
+        self.far = far.flatMap { TmuxLink.isName($0) ? $0 : nil } ?? Keeping.newName()
         resumes = shell
         super.init(frame: .zero)
         wantsLayer = true
@@ -162,12 +182,14 @@ final class TerminalView: NSView, PaneContent {
         scrollThumb.opacity = 0
         layer?.addSublayer(scrollThumb)
 
+        session.isRemote = host != nil
         use(GhosttyVT(cols: 80, rows: 24))
 
         session.onResumes = { [weak self] in self?.reported = $0 }
         session.onState = { [weak self] state in
             guard let self, !state.isFresh else { return }
             self.reported = state.resumes ?? []
+            self.earlierCommands = state.commands ?? []
             self.records = state.records
             self.exitCode = state.exitCode
             self.commandEnded = state.commandEnded.map(Date.init(timeIntervalSince1970:))
@@ -179,6 +201,8 @@ final class TerminalView: NSView, PaneContent {
         }
         session.onScreen = { [weak self] saved in
             guard let self, let back = GhosttyVT(cols: self.cols, rows: self.rows, saved: saved) else { return false }
+            back.restoreCommands(self.earlierCommands)
+            self.earlierCommands = []
             self.use(back)
             return true
         }
@@ -188,19 +212,38 @@ final class TerminalView: NSView, PaneContent {
             self.use(back)
         }
         session.onLost = { [weak self] hadStarted in
-            let reason = hadStarted ? "This terminal stopped unexpectedly." : "The shell could not start."
+            if hadStarted, self?.host != nil { self?.cutOff(); return }
+            let reason = hadStarted ? "This terminal stopped unexpectedly." : self?.host != nil ? "ssh could not start." : "The shell could not start."
             self?.ghostty?.write(ArraySlice("\r\n\(reason)\r\n".utf8))
             self?.requestRender()
         }
         session.onOutput = { [weak self] chunk in
             guard let self else { return }
             self.lastOutput = Date()
+            self.isReading = true
             self.ghostty?.write(chunk)
+            self.isReading = false
             self.followers.values.forEach { $0(chunk) }
             self.requestRender()
         }
+        session.onBegin = { [weak self] in
+            guard let self, let host = self.host else { return }
+            Preferences.leftBehind[host.destination]?.removeAll(where: self.ending.contains)
+        }
         session.onExit = { [weak self] status, uptime in
             guard let self else { return }
+            if self.host != nil {
+                // ssh says 255 when it is the one that failed. One that never
+                // got to a prompt has something to say too, such as GitHub's greeting.
+                let code = status & 0x7f == 0 ? (status >> 8) & 0xff : 255
+                let hasRefused = (self.ghostty?.text(lastRows: nil) ?? "").contains("PTY allocation request failed")
+                if self.usesTmux, self.session.place == .nowhere, code != 255 || hasRefused {
+                    self.isPlain = true
+                    self.ghostty?.write(ArraySlice("\u{1b}[H\u{1b}[2J\u{1b}[3J".utf8))
+                    return self.connect()
+                }
+                return code == 255 || code != 0 && !self.isReady ? self.cutOff() : self.onExit?() ?? ()
+            }
             // A shell that fails the moment it starts is a broken setup, not
             // someone typing `exit`. Keep the panel so the reason stays readable.
             if status != 0, uptime < 1 {
@@ -226,7 +269,9 @@ final class TerminalView: NSView, PaneContent {
         ghostty?.onWritePty = { [weak self] bytes in
             // Device status reports, mode queries, XTVERSION: the answers that
             // make a terminal look like a terminal to a program.
-            self?.session.write(Array(bytes))
+            // tmux has answered already.
+            guard let self, !(self.isReading && self.session.place == .tmux) else { return }
+            self.session.write(Array(bytes))
         }
 
         ghostty?.onAgentReport = { [weak self] report in self?.updateRecords { $0.apply(report) } }
@@ -392,8 +437,7 @@ final class TerminalView: NSView, PaneContent {
                 ghostty?.write(earlier[...])
                 self.earlier = nil
             }
-            session.start(gridSize, directory: directory, variables: controlVariables, log: log)
-            waitForPrompt()
+            connect()
         }
         startProgramTimer()
 
@@ -402,6 +446,43 @@ final class TerminalView: NSView, PaneContent {
                 self?.session.write(command + "\r")
             }
         }
+    }
+
+    var usesTmux: Bool { host != nil && host?.user != "git" && !isPlain && Preferences.keepsRemote }
+
+    private func connect() {
+        ending = host.flatMap { Preferences.leftBehind[$0.destination] } ?? []
+        session.start(
+            gridSize, directory: directory, host: host, far: usesTmux ? (far, ending) : nil, shared: !wasRefused, variables: controlVariables, log: log
+        )
+        waitForPrompt()
+    }
+
+    /// The screen stays, to read what was on it, and Return connects again.
+    private func cutOff() {
+        isCutOff = true
+        wasRefused = !isReady && !usesTmux
+        isReady = false
+        // Whatever ran over there had no chance to put the terminal back.
+        let goesOn = session.place == .tmux
+        let screen = ghostty?.isFullScreen == true ? "\u{1b}[?1049l" : ""
+        let reset = screen + "\u{1b}[<99u\u{1b}[!p\u{1b}[?1000;1002;1003;1004;1006;2004;2026l\u{1b}[?25h\u{1b}[0m"
+        ghostty?.write(ArraySlice("\(reset)\r\nNot connected to \(host?.destination ?? "").\(goesOn ? " What was running there still is.\r\n" : " ")Press Return to connect.\r\n".utf8))
+        updateRecords { $0.programEnded() }
+        requestRender()
+    }
+
+    /// False if there is nothing to connect again.
+    func reconnect() -> Bool {
+        guard isCutOff else { return false }
+        isCutOff = false
+        exitCode = nil
+        given = nil
+        ghostty?.write(ArraySlice("\r\n".utf8))
+        ghostty?.scrollToBottom()
+        connect()
+        requestRender()
+        return true
     }
 
     private func startProgramTimer() {
@@ -493,6 +574,7 @@ final class TerminalView: NSView, PaneContent {
 
         if !isHeld { updateSnapshot() }
         placeScrollThumb()
+        placeCommandDots()
 
         // Without a screen to show it on, asking for a frame can take a second,
         // and everything else in the app would wait: shells, agents, commands.
@@ -576,15 +658,40 @@ final class TerminalView: NSView, PaneContent {
         scrollThumb.backgroundColor = Theme.current.ink.withAlphaComponent(0.28).cgColor
     }
 
+    private func placeCommandDots() {
+        let marks = ghostty?.commandsInView ?? []
+        guard !marks.isEmpty || commandDots.contains(where: { !$0.isHidden }) else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        while commandDots.count < marks.count {
+            let dot = CALayer()
+            layer?.addSublayer(dot)
+            commandDots.append(dot)
+        }
+        let theme = Theme.current
+        for (index, dot) in commandDots.enumerated() {
+            dot.isHidden = index >= marks.count
+            guard let mark = marks[safe: index] else { continue }
+            let middle = padY + (CGFloat(mark.row) + 0.5) * cellH
+            let size = mark.failed ? CGSize(width: 3, height: cellH * 0.72) : CGSize(width: 4, height: 4)
+            dot.frame = CGRect(x: 6 - size.width / 2, y: middle - size.height / 2, width: size.width, height: size.height)
+            dot.cornerRadius = size.width / 2
+            dot.backgroundColor = (mark.failed ? theme.failed : theme.tertiary.withAlphaComponent(0.6)).cgColor
+        }
+    }
+
     func frameOfCell(_ cell: GridPoint) -> NSRect {
         NSRect(x: padX + CGFloat(cell.x) * cellW, y: padY + CGFloat(cell.y) * cellH, width: cellW, height: cellH)
     }
 
     // MARK: - Search
 
-    func look(for text: String) {
+    func look(for text: String) { look(for: text, newer: 0) }
+
+    func look(for text: String, newer: Int) {
         if search == nil, let terminal = ghostty?.terminal { search = TerminalSearch(terminal: terminal) }
-        search?.look(for: text)
+        search?.look(for: text, newer: newer)
         requestRender()
     }
 
@@ -602,12 +709,14 @@ final class TerminalView: NSView, PaneContent {
     var title: String {
         let folder = ((workingDirectory ?? "") as NSString).abbreviatingWithTildeInPath
         let name = (folder as NSString).lastPathComponent
-        return editor?.file ?? program ?? (name.isEmpty ? session.shellName : name)
+        return host?.destination ?? editor?.file ?? program ?? (name.isEmpty ? session.shellName : name)
     }
     func shutDown() {
         // One that was never shown still has a shell to end.
         if !started, let resumes { session.resume(resumes, gridSize) }
         started = true
+        // Told twice does no harm, and without a connection it isn't told at all.
+        if let host, isCutOff || !session.isOver, session.place == .tmux || usesTmux { Preferences.leftBehind[host.destination, default: []].append(far) }
         session.terminate()
     }
     func settle() { needsLayout = true }

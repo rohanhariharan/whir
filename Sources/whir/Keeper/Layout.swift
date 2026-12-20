@@ -12,6 +12,10 @@ struct Layout: Codable, Equatable {
         var id: String
         var shell: String?
         var folder: String?
+        /// The computer it is on, if not this one.
+        var host: String?
+        /// What finds its shell there again, in tmux.
+        var far: String?
         var address: String?
         var base: String?
         var editor: String?
@@ -20,6 +24,8 @@ struct Layout: Codable, Equatable {
         var agent: Conversation?
         /// How its program asked to be started again.
         var resume: Resume?
+        /// What to run, in a layout that was saved by name.
+        var command: String?
     }
 
     /// A pane, or a split and its two halves.
@@ -92,13 +98,13 @@ struct Layout: Codable, Equatable {
             if var pane = node.pane {
                 if pane.kind == .terminal {
                     // Two panes can't share a shell.
-                    guard let shell = pane.shell else { return nil }
-                    if missing.remove(shell) == nil {
-                        guard revivable.remove(shell) != nil, !tasked.contains(pane.id) else { return nil }
-                        pane.shell = nil
-                    } else {
+                    if let shell = pane.shell, missing.remove(shell) != nil {
                         pane.agent = nil
                         pane.resume = nil
+                    } else {
+                        // One whose connection was lost has none, and connects again.
+                        guard pane.shell.map({ revivable.remove($0) != nil }) ?? (pane.host != nil), !tasked.contains(pane.id) else { return nil }
+                        pane.shell = nil
                     }
                 }
                 guard ShortID.isOne(pane.id, "p"), ids.insert(pane.id).inserted else { return nil }
@@ -149,7 +155,9 @@ extension Layout.Node {
             if let terminal = panel.terminal {
                 // Nothing to go back to: it never started.
                 guard let shell = terminal.shell else { return nil }
-                pane.shell = shell
+                pane.host = terminal.host?.destination
+                pane.far = terminal.host == nil ? nil : terminal.far
+                pane.shell = terminal.isCutOff ? nil : shell
                 pane.folder = terminal.workingDirectory
                 pane.editor = terminal.editor?.program
                 pane.editing = terminal.editor?.file
@@ -210,10 +218,16 @@ extension Layout.Node {
             let reopening = resume.flatMap { resume in resume.command.map { (resume.folder, $0) } }
                 ?? (returns ? pane.agent.flatMap { agent in agent.command.map { (agent.folder, $0) } } : nil)
             let folder = reopening.map(\.0).flatMap { isThere($0) ? $0 : nil }
-            let terminal = TerminalView(directory: folder ?? pane.folder, resuming: pane.shell)
+            let terminal = TerminalView(
+                directory: folder ?? pane.folder, resuming: pane.shell,
+                // Never this Mac in its place, even if the name is spoilt.
+                host: pane.host.map { RemoteHost(destination: $0) ?? RemoteHost(name: $0) }, far: pane.far
+            )
             if let editor = pane.editor, let file = pane.editing, pane.shell != nil { terminal.editor = (editor, file) }
             terminal.earlier = earlier[pane.id]
             if let command = reopening?.1, folder != nil { terminal.run(command) }
+            // Anywhere else, it could do something it wasn't meant to.
+            else if pane.shell == nil, let command = pane.command, isThere(pane.folder ?? NSHomeDirectory()) { terminal.run(command) }
             content = terminal
         case .browser: content = BrowserView(url: pane.address.flatMap(URL.init), directory: pane.folder)
         case .document: content = ReaderView(file: URL(fileURLWithPath: pane.address ?? "/"), directory: pane.folder)
@@ -226,6 +240,7 @@ extension Layout.Node {
     var restarting: Layout.Node {
         var node = self
         node.pane?.shell = nil
+        node.pane?.far = nil
         node.halves = halves?.map(\.restarting)
         return node
     }

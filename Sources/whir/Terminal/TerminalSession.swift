@@ -16,6 +16,13 @@ final class TerminalSession {
     private var running = false
     /// The shell was here and has gone.
     private(set) var isOver = false
+    /// What runs is on another computer, where only ssh can see it.
+    var isRemote = false
+    /// Once the other computer has said what the shell is in.
+    private(set) var place = TmuxLink.Place.nowhere
+    var onBegin: (() -> Void)?
+    /// How many shells this has had: one on another computer can be connected again.
+    private var turn = 0
     private var size = Resize(cols: 80, rows: 24, cellWidth: 0, cellHeight: 0)
 
     // All called on the main queue.
@@ -56,8 +63,11 @@ final class TerminalSession {
 
     // MARK: - Starting
 
-    func start(_ size: Resize, directory: String? = nil, variables extra: [String: String] = [:], log: String? = nil) {
+    func start(_ size: Resize, directory: String? = nil, host: RemoteHost? = nil, far: (session: String, ending: [String])? = nil, shared: Bool = true, variables extra: [String: String] = [:], log: String? = nil) {
         self.size = size
+        let linked = far.flatMap { host?.arguments(session: $0.session, cols: size.cols, rows: size.rows, ending: $0.ending) }
+        let remote = linked ?? host?.arguments(terminal: true, shared: shared)
+        if host != nil, remote == nil { return lost() }
         // A new terminal is a new session: markers from whatever process
         // launched the app must not make the shell think it is inside one.
         var environment = ProcessInfo.processInfo.environment
@@ -78,7 +88,7 @@ final class TerminalSession {
             environment["LANG"] = Self.language
         }
 
-        let shell = Self.shell
+        let shell = remote == nil ? Self.shell : RemoteHost.program
         let home = environment["HOME"] ?? NSHomeDirectory()
         environment["PWD"] = nil
         environment[ResumeReports.variable] = ResumeReports.newToken()
@@ -103,7 +113,7 @@ final class TerminalSession {
         connect(connected, Hello(
             cols: size.cols, rows: size.rows, cellWidth: size.cellWidth, cellHeight: size.cellHeight,
             keeps: Keeping.isOn, screenFormat: Keeping.screenFormat,
-            shell: shell, folders: [directory, home].compactMap { $0 },
+            shell: shell, arguments: remote, isLinked: linked != nil, folders: [directory, home].compactMap { $0 },
             log: log, marksCommands: startup != nil
         ))
     }
@@ -181,13 +191,15 @@ final class TerminalSession {
 
     private func connect(_ fd: Int32, _ hello: Hello) {
         self.fd = fd
-        running = true
+        turn += 1
+        pid = 0
+        (running, isOver, place) = (true, false, .nowhere)
         send(Frame.make(.hello, json: hello))
         readLoop()
     }
 
     private func readLoop() {
-        let fd = fd
+        let fd = fd, turn = turn
         queue.async { [weak self] in
             var buffer = [UInt8](repeating: 0, count: 64 * 1024)
             var frames = FrameReader()
@@ -197,11 +209,11 @@ final class TerminalSession {
                 guard count > 0 else { break }
                 frames.append(buffer[0..<count])
                 while let (kind, payload) = frames.next() {
-                    DispatchQueue.main.async { self?.receive(kind, payload) }
+                    DispatchQueue.main.async { if self?.turn == turn { self?.receive(kind, payload) } }
                 }
             }
             DispatchQueue.main.async {
-                guard let self, self.running else { return }
+                guard let self, self.running, self.turn == turn else { return }
                 self.disconnect()
                 self.lost()
             }
@@ -216,7 +228,11 @@ final class TerminalSession {
             guard let state = try? JSONDecoder().decode(KeeperState.self, from: Data(payload)) else { return }
             pid = state.pid
             shellName = state.shellName
+            place = state.place ?? .nowhere
             onState?(state)
+        case .begun:
+            place = payload.first.flatMap { TmuxLink.Place(rawValue: Int($0)) } ?? .shell
+            onBegin?()
         case .resume: if let all = try? JSONDecoder().decode([Resume].self, from: Data(payload)) { onResumes?(all) }
         case .screen: if onScreen?(payload) == false { send(Frame.make(.plain)) }
         case .text: onPlainScreen?(payload)
@@ -275,17 +291,21 @@ final class TerminalSession {
     // MARK: - The shell
 
     /// The program holding the terminal, or nil when the shell itself is in front.
-    func foregroundProgram() -> String? { running ? Processes.foreground(of: pid) : nil }
+    /// On another computer that can't be known, so it is always ssh.
+    func foregroundProgram() -> String? { isRemote ? (running ? "ssh" : nil) : running ? Processes.foreground(of: pid) : nil }
+
+    /// Signed in to another computer.
+    var isConnected: Bool { running && isRemote && Processes.readsKeys(pid) }
 
     /// Its number, for looking up what it is doing.
-    func foregroundID() -> pid_t? { running ? Processes.foregroundID(of: pid) : nil }
+    func foregroundID() -> pid_t? { running && !isRemote ? Processes.foregroundID(of: pid) : nil }
 
     /// Programs left running behind the shell.
-    func backgroundPrograms() -> [String] { running ? Processes.background(of: pid) : [] }
+    func backgroundPrograms() -> [String] { running && !isRemote ? Processes.background(of: pid) : [] }
 
     /// The shell's working directory, read from the kernel so it works without
     /// any shell integration.
-    func workingDirectory() -> String? { running ? Processes.folder(of: pid) : nil }
+    func workingDirectory() -> String? { running && !isRemote ? Processes.folder(of: pid) : nil }
 
     private static let endings = DispatchGroup()
 

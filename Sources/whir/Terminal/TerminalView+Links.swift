@@ -89,7 +89,8 @@ extension TerminalView {
     func open(_ link: TerminalLink) {
         guard let url = URL(string: link.address), Self.isOpenable(link.address) else { return }
         // Opening a file could run it, so it is only pointed out in Finder.
-        if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        // One from another computer isn't about a file here.
+        if url.isFileURL { if host == nil { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
         else { NSWorkspace.shared.open(url) }
     }
 

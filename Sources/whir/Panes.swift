@@ -123,6 +123,13 @@ final class PanelView: NSView {
         bar.focus()
     }
 
+    /// Find these words, and go to the match with this many newer ones.
+    func showFind(_ words: String, newer: Int) {
+        showFind()
+        findBar?.text = words
+        terminal?.look(for: words, newer: newer)
+    }
+
     func findNext(older: Bool) {
         if findBar == nil { showFind() } else { content.selectMatch(older: older) }
     }

@@ -178,7 +178,6 @@ extension GhosttyVT {
 }
 
 extension GhosttyVT {
-    /// The end of the history and the screen as plain text, or all of it.
     /// How far along its line the cursor is.
     var cursorColumn: Int {
         var column: UInt16 = 0
@@ -186,11 +185,15 @@ extension GhosttyVT {
         return Int(column)
     }
 
+    /// The end of the history and the screen as plain text, or all of it.
     func text(lastRows: Int?) -> String? {
-        guard let terminal else { return nil }
         let total = scroll.total
-        let first = max(0, total - (lastRows ?? total))
+        return total > 0 ? text(rows: max(0, total - (lastRows ?? total))...(total - 1)) : nil
+    }
 
+    /// These lines, counted from the top of the history.
+    func text(rows: ClosedRange<Int>) -> String? {
+        guard let terminal else { return nil }
         func ref(_ x: Int, _ y: Int) -> GhosttyGridRef? {
             var point = GhosttyPoint()
             point.tag = GHOSTTY_POINT_TAG_SCREEN
@@ -198,7 +201,7 @@ extension GhosttyVT {
             var ref = GhosttyGridRef()
             return ghostty_terminal_grid_ref(terminal, point, &ref) == GHOSTTY_SUCCESS ? ref : nil
         }
-        guard total > 0, let start = ref(0, first), let end = ref(cols - 1, total - 1) else { return nil }
+        guard let start = ref(0, rows.lowerBound), let end = ref(cols - 1, rows.upperBound) else { return nil }
         return plainText(of: GhosttySelection(start: start, end: end, rectangle: false))
     }
 }

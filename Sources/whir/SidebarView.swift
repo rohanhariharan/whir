@@ -129,6 +129,8 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     private let openProject = ChromeButton(symbol: "arrow.triangle.branch", label: "Changes, files and history (⌥⌘G)")
     private let agentsButton = AgentsButton()
     private let agentsList = AgentsList()
+    private let remoteButton = ChromeButton(symbol: "network", label: "Connect to another computer")
+    var onOpenRemote: (() -> Void)?
     private var agentsPopover: Popover?
     /// Every agent in the window, the ones that need you first.
     var agents: [AgentInfo] = [] {
@@ -189,6 +191,8 @@ final class SidebarView: NSView, NSTextFieldDelegate {
             self?.onSelectAgent?(id)
         }
         addSubview(agentsButton)
+        remoteButton.onClick = { [weak self] in self?.onOpenRemote?() }
+        addSubview(remoteButton)
         update.onClick = { MainActor.assumeIsolated { Updates.shared.get() } }
         update.onResize = { [weak self] in self?.placeUpdate() }
         addSubview(update)
@@ -219,6 +223,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         newSession.frame = NSRect(x: newWorkspace.frame.minX - size - 2, y: y, width: size, height: size)
         openProject.frame = NSRect(x: inset, y: bounds.height - (footerHeight + size) / 2, width: size, height: size)
         agentsButton.frame = openProject.frame.offsetBy(dx: size + 2, dy: 0)
+        remoteButton.frame = agentsButton.frame.offsetBy(dx: size + 2, dy: 0)
         placeUpdate()
         // Open, it lies over the sessions, up to about half way.
         background.room = ((bounds.height - Chrome.barHeight) * 0.55).rounded()
@@ -230,7 +235,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     /// It grows to the left, up to the other buttons.
     private func placeUpdate() {
         let size = UpdateButton.size
-        update.room = max(size, bounds.width - inset - agentsButton.frame.maxX - 6)
+        update.room = max(size, bounds.width - inset - remoteButton.frame.maxX - 6)
         update.frame = NSRect(x: bounds.width - inset - update.width, y: openProject.frame.midY - size / 2, width: update.width, height: size)
     }
 

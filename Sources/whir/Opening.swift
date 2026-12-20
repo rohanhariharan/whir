@@ -7,8 +7,9 @@ import UniformTypeIdentifiers
 enum Opening {
     static func open(_ url: URL, in tabs: TabHost) {
         if url.scheme?.lowercased() == "ssh" {
-            guard let command = ssh(url) else { return refuse("Whir can’t open that ssh link", "It has something in it other than a name, a computer and a port.") }
-            run(command, in: nil, tabs)
+            guard let host = ssh(url) else { return refuse("Whir can’t open that ssh link", "It has something in it other than a name, a computer and a port.") }
+            tabs.connect(to: host)
+            tabs.window?.makeKeyAndOrderFront(nil)
             return
         }
         guard url.isFileURL else { return }
@@ -36,18 +37,10 @@ enum Opening {
     }
 
     /// Only a plain address: the rest of what ssh can be told runs programs.
-    static func ssh(_ url: URL) -> String? {
-        guard let host = url.host(percentEncoded: false), host.wholeMatch(of: #/[A-Za-z0-9_]([A-Za-z0-9._:-]{0,252})/#) != nil,
-              url.password(percentEncoded: false) == nil else { return nil }
-        var command = "ssh"
-        if let port = url.port { command += " -p \(port)" }
-        if let user = url.user(percentEncoded: false) {
-            guard user.wholeMatch(of: #/[A-Za-z0-9_][A-Za-z0-9._-]{0,63}/#) != nil else { return nil }
-            command += " \(user)@\(host)"
-        } else {
-            command += " \(host)"
-        }
-        return command
+    static func ssh(_ url: URL) -> RemoteHost? {
+        guard let name = url.host(percentEncoded: false), url.password(percentEncoded: false) == nil else { return nil }
+        let host = RemoteHost(name: name, user: url.user(percentEncoded: false), port: url.port)
+        return host.arguments(terminal: true) == nil ? nil : host
     }
 
     private static func run(_ command: String?, in folder: String?, _ tabs: TabHost) {

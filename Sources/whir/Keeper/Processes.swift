@@ -43,6 +43,17 @@ enum Processes {
         return one.e_tdev == other.e_tdev && one.pbi_uid == getuid()
     }
 
+    /// The program reads keys one at a time. ssh does once you are signed in,
+    /// and not while it asks for a password.
+    static func readsKeys(_ pid: pid_t) -> Bool {
+        guard let info = info(of: pid), let name = devname(dev_t(bitPattern: info.e_tdev), S_IFCHR) else { return false }
+        let fd = open("/dev/" + String(cString: name), O_RDONLY | O_NOCTTY | O_NONBLOCK)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var mode = termios()
+        return tcgetattr(fd, &mode) == 0 && mode.c_lflag & tcflag_t(ICANON) == 0
+    }
+
     static func folder(of pid: pid_t) -> String? {
         var info = proc_vnodepathinfo()
         let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)

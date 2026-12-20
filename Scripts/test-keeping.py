@@ -213,6 +213,7 @@ sys.stdout.write("\\x1b[<u\\x1b[?1002l\\x1b[?1006l\\x1b[?2004l\\x1b[?1049l"); sy
     until(lambda: "RED ROOM" in whir("read", room))
     time.sleep(1.2)
     everyone, map_before, before = panes(), shape(), whir("read", "p1", "--lines", "400")
+    last = whir("read", "p1", "--last")
     pids = keepers()
     check("what is running is known", lambda: True if len(everyone) == 4 else everyone)
 
@@ -224,6 +225,7 @@ sys.stdout.write("\\x1b[<u\\x1b[?1002l\\x1b[?1006l\\x1b[?2004l\\x1b[?1049l"); sy
     check("  in its place", lambda: until(lambda: same(shape(), map_before)))
     check("  with the same shells", lambda: same(keepers(), pids))
     check("  with everything it said", lambda: same(whir("read", "p1", "--lines", "400"), before))
+    check("  knowing where its last command was", lambda: same((whir("read", "p1", "--last"), last.endswith("\n300")), (last, True)))
     check("  in its folder", lambda: until(lambda: True if "/usr/lib" in whir("list") else whir("list")))
 
     def ticks():

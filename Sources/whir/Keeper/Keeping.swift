@@ -65,7 +65,7 @@ enum FrameKind: UInt8 {
     // From the app.
     case hello = 1, input, resize, end, seen, plain, clear
     // From the keeper.
-    case state = 32, screen, text, output, exited, resume
+    case state = 32, screen, text, output, exited, resume, begun
 }
 
 struct Hello: Codable {
@@ -78,6 +78,10 @@ struct Hello: Codable {
     var screenFormat: Int
     /// For a shell that hasn't started yet.
     var shell: String?
+    /// What to give it, if it isn't a login shell.
+    var arguments: [String]?
+    /// What it runs is on another computer, and may be tmux.
+    var isLinked: Bool?
     var folders: [String]?
     /// Where to write down what it prints.
     var log: String?
@@ -104,6 +108,10 @@ struct KeeperState: Codable {
     var records: AgentRecords
     /// How programs in here want to be started again.
     var resumes: [Resume]?
+    /// Where the commands on its screen are.
+    var commands: [CommandMark.Saved]?
+    /// Where a shell on another computer is.
+    var place: TmuxLink.Place?
 }
 
 struct ShellExit: Codable {

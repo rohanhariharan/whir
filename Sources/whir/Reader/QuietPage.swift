@@ -17,6 +17,8 @@ final class QuietPage: NSObject, WKNavigationDelegate {
     /// start over.
     var onReady: (() -> Void)?
     var onLink: ((URL) -> Void)?
+    /// Whir's own scripts have something to say. A page's can't reach this.
+    var onMessage: (([String: Any]) -> Void)?
 
     init(scripts: [String], styles: [String]) {
         self.styles = styles
@@ -31,8 +33,11 @@ final class QuietPage: NSObject, WKNavigationDelegate {
                 source: Self.resource(name, "js"), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Self.world
             ))
         }
+        let messages = Messages()
+        configuration.userContentController.add(messages, contentWorld: Self.world, name: "whir")
         web = PageView(frame: .zero, configuration: configuration)
         super.init()
+        messages.page = self
         web.navigationDelegate = self
         web.allowsMagnification = true
     }
@@ -112,6 +117,14 @@ final class QuietPage: NSObject, WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { load() }
+}
+
+/// WebKit holds on to whoever listens, so it isn't the page itself.
+private final class Messages: NSObject, WKScriptMessageHandler {
+    weak var page: QuietPage?
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        if let body = message.body as? [String: Any] { page?.onMessage?(body) }
+    }
 }
 
 /// Gives a document the pictures it names, and no other kind of file.

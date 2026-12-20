@@ -31,6 +31,9 @@ final class Keeper {
     private var masterIsOpen = false
     private var pid: pid_t = 0
     private var shellName = "shell"
+    /// It is ssh, and what runs is on another computer.
+    private var isRemote = false
+    private var link: TmuxLink?
     private var started = Date()
     /// Typed, but not yet taken by the program.
     private var input: [UInt8] = []
@@ -159,10 +162,11 @@ final class Keeper {
         let isFresh = pid == 0
         if isFresh { start(hello, size) } else { resize(size) }
         // Most shells never announce their prompt.
-        if Processes.foreground(of: pid) == nil { records.programEnded() }
+        if !isRemote, Processes.foreground(of: pid) == nil { records.programEnded() }
         connection.queue(Frame.make(.state, json: KeeperState(
             pid: pid, shellName: shellName, isFresh: isFresh, title: title,
-            exitCode: exitCode, commandEnded: commandEnded, records: records, resumes: reports.map { Array($0.records.values) }
+            exitCode: exitCode, commandEnded: commandEnded, records: records, resumes: reports.map { Array($0.records.values) },
+            commands: screen?.commands.compactMap(\.saved), place: link?.place
         )))
         if !isFresh {
             if hello.screenFormat == Keeping.screenFormat, let saved = screen?.save() {
@@ -200,7 +204,8 @@ final class Keeper {
         // The window has a terminal of its own that answers questions. Without
         // one it falls to this copy, or programs would wait for ever.
         made?.onWritePty = { [weak self] bytes in
-            if let self, self.window == nil { self.type(bytes) }
+            // tmux has answered already.
+            if let self, self.window == nil, self.link?.place != .tmux { self.type(bytes) }
         }
         made?.onAgentReport = { [weak self] in self?.records.apply($0) }
         made?.onPrompt = { [weak self] in self?.records.programEnded() }
@@ -215,17 +220,24 @@ final class Keeper {
         }
         made?.hearResumeReports()
         screen = made
+        if hello.isLinked == true {
+            link = TmuxLink(
+                cols: size.cols, rows: size.rows, print: { [weak self] in self?.heard($0[...]) }, write: { [weak self] in self?.send(toShell: $0) },
+                begun: { [weak self] in self?.window?.queue(Frame.make(.begun, [UInt8($0.rawValue)])) }
+            )
+        }
         log = hello.log.flatMap { TaskLog(path: $0, isOpen: hello.marksCommands != true) }
 
         var window = Self.window(size)
         let command = hello.shell ?? "/bin/zsh"
         shellName = (command as NSString).lastPathComponent
+        isRemote = hello.arguments != nil
 
         // Everything the child needs is made ready here: between fork and exec
         // it may do almost nothing.
         let shell = strdup(command)
         let folders = (hello.folders ?? []).map { strdup($0) }
-        var arguments: [UnsafeMutablePointer<CChar>?] = [strdup(command), strdup("-l"), nil]
+        var arguments: [UnsafeMutablePointer<CChar>?] = ([command] + (hello.arguments ?? ["-l"])).map { strdup($0) } + [nil]
         let child = folders.withUnsafeBufferPointer { folders in
             arguments.withUnsafeMutableBufferPointer { arguments -> pid_t in
                 let child = forkpty(&master, nil, nil, &window)
@@ -270,9 +282,7 @@ final class Keeper {
         let count = read(master, &buffer, buffer.count)
         if count > 0 {
             let bytes = buffer[0..<count]
-            window?.queue(Frame.make(.output, bytes))
-            screen?.write(bytes)
-            log?.write(bytes)
+            if let link { link.read(bytes) } else { heard(bytes) }
             // Now rather than after the next wait: this may be a key you typed.
             if let window, !send(window) { lost() }
         } else if count == 0 || (errno != EINTR && errno != EAGAIN) {
@@ -280,7 +290,17 @@ final class Keeper {
         }
     }
 
+    private func heard(_ bytes: ArraySlice<UInt8>) {
+        window?.queue(Frame.make(.output, bytes))
+        screen?.write(bytes)
+        log?.write(bytes)
+    }
+
     private func type<Bytes: Collection>(_ bytes: Bytes) where Bytes.Element == UInt8 {
+        if let link { link.type(bytes, isSignedIn: Processes.readsKeys(pid)) } else { send(toShell: bytes) }
+    }
+
+    private func send<Bytes: Collection>(toShell bytes: Bytes) where Bytes.Element == UInt8 {
         if inputSent == input.count { input.removeAll(keepingCapacity: true); inputSent = 0 }
         input.append(contentsOf: bytes)
         writeShell()
@@ -310,6 +330,7 @@ final class Keeper {
         )
         var window = Self.window(size)
         if masterIsOpen { _ = ioctl(master, TIOCSWINSZ, &window) }
+        link?.resize(cols: size.cols, rows: size.rows)
     }
 
     // MARK: - Ending
@@ -319,8 +340,7 @@ final class Keeper {
         for _ in 0..<256 where masterIsOpen {
             let count = read(master, &buffer, buffer.count)
             guard count > 0 else { break }
-            window?.queue(Frame.make(.output, buffer[0..<count]))
-            log?.write(buffer[0..<count])
+            if let link { link.read(buffer[0..<count]) } else { heard(buffer[0..<count]) }
         }
         var status: Int32 = 0
         while waitpid(pid, &status, 0) == -1, errno == EINTR {}
@@ -340,10 +360,27 @@ final class Keeper {
 
     /// Closing the terminal tells everything in it to stop.
     private func end() -> Never {
+        if pid > 0, link?.end() == true { waitForShell() }
         // Not reaped yet, even if it has exited, so this number is still its own.
         if pid > 0 { kill(pid, SIGHUP) }
         if master >= 0 { close(master) }
         leave()
+    }
+
+    /// A moment for word to reach the other computer. ssh goes by itself then.
+    private func waitForShell() {
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        let patience = Date().addingTimeInterval(2)
+        while masterIsOpen, Date() < patience {
+            var polls = [
+                pollfd(fd: exitPipe.read, events: Int16(POLLIN), revents: 0),
+                pollfd(fd: master, events: Int16(POLLIN | (inputSent < input.count ? POLLOUT : 0)), revents: 0),
+            ]
+            guard poll(&polls, 2, 100) >= 0 || errno == EINTR else { return }
+            if polls[0].revents != 0 { return }
+            if polls[1].revents & Int16(POLLOUT) != 0 { writeShell() }
+            if polls[1].revents & Int16(POLLIN | POLLHUP | POLLERR) != 0, read(master, &buffer, buffer.count) <= 0, errno != EAGAIN { return }
+        }
     }
 
     private func leave() -> Never {

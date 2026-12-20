@@ -215,7 +215,7 @@
         out += `<div class="line ${kind}" data-n="${number}${kind === "add" ? " +" : kind === "del" ? " −" : "  "}">${html || " "}</div>`
       }
     }
-    const box = h("div", { class: "code" })
+    const box = h("div", { class: "code", "data-path": file.path })
     box.innerHTML = out
     return box
   }
@@ -517,18 +517,135 @@
     return svg
   }
 
+  // ------------------------------------------------------------ comments
+
+  /** What you wrote, oldest first: {id, path, kind, number, text, place, words},
+      and `draft` while one is being written. */
+  let notes = [], where = "", nextNote = 1, people = []
+  const say = (message) => webkit.messageHandlers.whir.postMessage({ notes: notes.filter((x) => x.words).map(({ draft, ...x }) => x), ...message })
+  const kindOf = (line) => line.classList.contains("add") ? "add" : line.classList.contains("del") ? "del" : ""
+
+  /** Put each beside its line, wherever that is now. */
+  function attach() {
+    const active = document.activeElement?.closest?.(".comment")?.dataset.note
+    for (const old of document.querySelectorAll(".comment")) old.remove()
+    for (const box of document.querySelectorAll(".code[data-path]")) {
+      const here = notes.filter((x) => x.path === box.dataset.path && x.place === where)
+      if (!here.length) continue
+      const lines = [...box.querySelectorAll(".line")]
+      for (const note of here) {
+        const same = lines.filter((x) => kindOf(x) === note.kind && x.textContent === note.text)
+        const away = (x) => Math.abs(parseInt(x.dataset.n) - note.number)
+        const line = same.sort((a, b) => away(a) - away(b))[0]
+        if (line) note.number = parseInt(line.dataset.n)
+        const made = card(note, !line)
+        // After any that are there already.
+        let after = line
+        while (after?.nextElementSibling?.classList.contains("comment")) after = after.nextElementSibling
+        after ? after.after(made) : box.prepend(made)
+      }
+    }
+    if (active) document.querySelector(`.comment[data-note="${active}"] textarea`)?.focus({ preventScroll: true })
+    bar()
+  }
+
+  const button = (words, act) => {
+    const made = h("button", { type: "button" }, words)
+    made.addEventListener("click", act)
+    return made
+  }
+
+  function card(note, isLost) {
+    const old = isLost && h("p", { class: "lost" }, "That line has changed. It was: ", h("code", {}, note.text.trim()))
+    if (note.draft === undefined) {
+      return h("div", { class: "comment", "data-note": note.id }, old, h("p", {}, note.words), h("div", { class: "choices" },
+        button("Edit", () => { note.draft = note.words; attach(); write(note) }), button("Delete", () => drop(note))))
+    }
+    const field = h("textarea", { rows: 3, placeholder: "What should change?", "aria-label": "Comment" })
+    field.value = note.draft
+    const save = () => {
+      const words = field.value.trim()
+      if (!words) return cancel()
+      note.words = words
+      delete note.draft
+      attach()
+      say()
+    }
+    const cancel = () => {
+      delete note.draft
+      note.words ? attach() : drop(note)
+    }
+    field.addEventListener("input", () => { note.draft = field.value })
+    field.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { event.preventDefault(); cancel() }
+      if (event.key === "Enter" && event.metaKey) { event.preventDefault(); save() }
+    })
+    return h("div", { class: "comment", "data-note": note.id }, old, field, h("div", { class: "choices" }, button("Save", save), button("Cancel", cancel)))
+  }
+
+  const write = (note) => document.querySelector(`.comment[data-note="${note.id}"] textarea`)?.focus()
+  function drop(note) {
+    notes = notes.filter((x) => x !== note)
+    attach()
+    say()
+  }
+
+  /** At the foot of the page while there is anything to send. */
+  function bar() {
+    document.querySelector("footer")?.remove()
+    if (!notes.some((x) => x.words)) return
+    const send = (person) => button(`Send Comments to ${person.name}`, () => say({ send: person.pane }))
+    document.body.append(h("footer", {}, people.length ? people.map(send) : h("span", {}, "No agent is running in this project."),
+      button("Copy Comments", () => say({ copy: true }))))
+  }
+
+  // One button for every line: it goes to the one under the pointer.
+  const plus = button("", () => {
+    const line = plus.parentElement, path = line.closest(".code").dataset.path
+    const { number, kind } = { number: parseInt(line.dataset.n), kind: kindOf(line) }
+    plus.remove()
+    const note = { id: nextNote++, path, kind, number, text: line.textContent, place: where, words: "", draft: "" }
+    notes.push(note)
+    attach()
+    write(note)
+  })
+  plus.className = "plus"
+  plus.setAttribute("aria-label", "Comment on this line")
+  document.addEventListener("mouseover", (event) => {
+    const line = event.target.closest?.(".code[data-path] .line")
+    if (line ? line !== plus.parentElement : plus.parentElement) line ? line.prepend(plus) : plus.remove()
+  })
+
   const entry = (path) => document.querySelector(`li[data-file="${CSS.escape(path)}"]`)
 
   globalThis.project = {
     show(name, data, isUpdate) {
       if (!isUpdate) keys = new WeakMap()
       document.documentElement.className = name
+      where = name === "commit" ? `commit ${data.short}` : name === "pull" ? `pull request #${data.number}` : ""
       place(screens[name](data), isUpdate)
+      attach()
+    },
+    reviewers(list) {
+      people = list
+      bar()
+    },
+    restore(list) {
+      notes = list
+      nextNote = Math.max(0, ...list.map((x) => x.id)) + 1
+      attach()
+      say()
+    },
+    sent() {
+      notes = notes.filter((x) => !x.words)
+      attach()
+      say()
     },
     expand(path) {
       const file = held.get(path)
       const place = document.getElementById("file:" + path) ?? entry(path)?.querySelector(".diff")
       if (file) place?.querySelector(".note-line")?.replaceWith(contents(file))
+      attach()
     },
     /** Show or hide a file's changes in the tree. */
     toggle(path) {
@@ -537,6 +654,7 @@
       const open = at.querySelector(".diff")
       open ? shownDiffs.delete(path) : shownDiffs.add(path)
       open ? open.remove() : at.append(diff(file))
+      attach()
     },
     jump(path) {
       const target = document.getElementById("file:" + path)

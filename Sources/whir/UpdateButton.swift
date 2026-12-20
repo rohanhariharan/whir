@@ -49,12 +49,12 @@ final class UpdateButton: NSView {
         if isHidden { isHovered = false }
         let name = version.map { "Whir \($0)" } ?? "Whir"
         switch stage {
-        case let .downloading(done): (words, toolTip) = ("Downloading \(Int(done * 100))%", name)
+        case let .downloading(done): (words, toolTip) = ("\(Int(done * 100))% done", name)
         case .installing: (words, toolTip) = ("Installing…", name)
         case .idle where failed: (words, toolTip) = ("Try Again", updater.problem)
         // Until its signature has been asked for, suppose that it has one.
         case .idle where Updates.shared.release.map(Updater.canInstall) ?? true: (words, toolTip) = ("Update Now", "Get \(name) and restart")
-        case .idle: (words, toolTip) = ("Download Update", "Get \(name) from ptype.app")
+        case .idle: (words, toolTip) = ("Download", "Get \(name) from ptype.app")
         }
         wordsWidth = ceil(NSAttributedString(string: words, attributes: [.font: Self.font]).size().width) + 11
         setAccessibilityLabel(words)
