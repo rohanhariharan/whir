@@ -59,6 +59,12 @@ enum Doctor {
         let left = removeLeftovers()
         if left > 0 { good("removed \(left) \(left == 1 ? "socket" : "sockets") left by copies of Whir that are gone") }
 
+        // Not being able to run boxes isn't a fault: they are something extra.
+        if let reason = Boxes.unavailable { good("no boxes here: \(reason)") }
+        else {
+            let running = Boxes.running().count
+            good("boxes can run here; \(running == 0 ? "none is" : running == 1 ? "1 is" : "\(running) are") running")
+        }
         if json { Client.printJSON(findings.map { ["ok": $0.ok, "text": $0.text] as [String: Any] }) }
         else { for finding in findings { print((finding.ok ? "ok   " : "fix  ") + finding.text) } }
         return findings.allSatisfy(\.ok) ? 0 : 1

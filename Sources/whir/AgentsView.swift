@@ -125,7 +125,7 @@ final class AgentsButton: NSView {
         dots.color = hovered ? theme.ink : theme.secondary
         let mark = NSRect(x: bounds.midX - 7, y: bounds.midY - 7, width: 14, height: 14)
         if !AgentMark.draw(state ?? .idle, in: mark, theme: theme) {
-            Chrome.draw("square.on.square", in: bounds.insetBy(dx: 6.5, dy: 6.5), color: hovered ? theme.ink : theme.secondary)
+            Chrome.draw("square.on.square", at: NSPoint(x: bounds.midX, y: bounds.midY), color: hovered ? theme.ink : theme.secondary)
         }
     }
 

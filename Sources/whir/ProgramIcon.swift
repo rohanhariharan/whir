@@ -161,6 +161,7 @@ enum ProgramIcon {
         case "codex": return "quote.bubble"
         case "git", "lazygit", "tig": return "arrow.triangle.branch"
         case "ssh", "mosh", "tailscale": return "network"
+        case "whir-box": return "cube"
         case "docker", "podman", "kubectl": return "shippingbox"
         case "diff", "vimdiff": return "arrow.left.arrow.right"
         case "python", "python3", "node", "bun", "deno", "ruby", "go", "cargo", "rustc":

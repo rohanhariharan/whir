@@ -111,6 +111,9 @@ def main():
     site = f"127.0.0.1:{server.server_port}"
 
     env = {k: v for k, v in os.environ.items() if not k.startswith("WHIR_")}
+    # Boxes of its own, so none of yours is listed, started or removed.
+    os.environ["WHIR_BOXES"] = os.path.join(HOME, "boxes")
+    env["WHIR_BOXES"] = os.environ["WHIR_BOXES"]
     env.update(WHIR_SOCKET=SOCKET, WHIR_BACKGROUND="1", SHELL="/bin/zsh", WHIR_VERSION="0.2", WHIR_WORKTREES=os.path.join(HOME, "trees"), WHIR_UPDATES=f"http://{site}/whir.json", PATH=os.path.join(HOME, "tools") + ":" + env["PATH"])
     fake_gh()
     app = subprocess.Popen([WHIR], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -585,6 +588,14 @@ def worktrees():
     check("and nothing is left over", lambda: same((listed(), git("config", "--get-regexp", "whir-base", ok=False)), ({}, "")))
 
 
+def boxes():
+    # Only what needs no VM: running one takes a Mac with Apple silicon and a download.
+    check("no boxes to begin with", lambda: same(whir("box"), ""))
+    check("kernels to choose from, one for new boxes", lambda: has(whir("box", "kernels"), "kata-4.5", "(new boxes)", "kata-3.17"))
+    check("a box name is checked", lambda: has(whir("box", "new", "Not_A_Name", status=2), "isn't a box name"))
+    check("a pane on a box there isn't", lambda: has(whir("split", "--box", "nope", pane="p1", status=1), "there is no box nope"))
+
+
 def updates(site):
     def ask(body, how="check", status=200):
         UPDATE.update(status=status, body=body if isinstance(body, bytes) else json.dumps(body).encode())
@@ -1029,6 +1040,7 @@ def run(site):
     documents(site)
     projects(site)
     worktrees()
+    boxes()
     whir("close", "p1")
     check("the last pane can close", lambda: same((panes(), "whir" in whir("list")), ({}, True)))
     check("  leaving nowhere to split", lambda: has(whir("split", status=1), "whir new"))

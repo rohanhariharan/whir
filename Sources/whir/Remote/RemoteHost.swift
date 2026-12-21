@@ -109,7 +109,9 @@ struct RemoteHost: Equatable {
     /// once. The socket is named by a hash, since its path has to be short.
     private func connection(shared: Bool = true) -> [String] {
         // Notice within a minute that the other end has gone.
-        let alive = (Self.testConfig.map { ["-F", $0] } ?? []) + ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
+        // A box has a config of its own, with its address and keys.
+        let config = Boxes.sshConfig(for: name) ?? Self.testConfig
+        let alive = (config.map { ["-F", $0] } ?? []) + ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
         let folder = NSHomeDirectory() + "/.whir/ssh"
         // The hash, and what ssh adds while it makes the socket.
         guard shared, folder.utf8.count + 60 < 104 else { return alive }

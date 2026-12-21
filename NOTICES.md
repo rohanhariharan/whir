@@ -23,3 +23,13 @@ In `Sources/whir/Resources/`, each scaled down to 128 pixels:
 - `shell-pwsh.png`: the PowerShell icon, from
   https://github.com/PowerShell/PowerShell (MIT License). PowerShell is a
   trademark of Microsoft.
+
+## Boxes
+
+`whir-box`, the helper each box runs in, is built on Apple's
+[Containerization](https://github.com/apple/containerization) package (Apache
+2.0). Its licences and notices, and those of the packages it uses, are inside the
+app in `Contents/Resources/Licenses/whir-box`.
+
+Linux kernels, the init image, Alpine and the coding agents are not part of
+Whir. Your Mac downloads them from their publishers when you first make a box.

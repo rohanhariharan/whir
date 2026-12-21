@@ -22,13 +22,21 @@ extension CommandRunner {
             return Reply(text: lines.joined(separator: "\n"), json: json)
 
         case "new":
-            let from = try arguments.option("--from"), focus = arguments.flag("--focus")
+            let from = try arguments.option("--from"), focus = arguments.flag("--focus"), inBox = arguments.flag("--box")
             let command = arguments.command()
             let branch = try arguments.next("branch to make: whir worktree new fix-checkout -- claude")
             try arguments.finish()
+            if inBox, let reason = Boxes.unavailable { throw CommandError(reason) }
             let tree = try await Worktrees.find(in: folder).add(branch, from: from)
-            let pane = tabs.openWorktree(tree, running: command, beside: call.request.pane, show: focus)
-            return Reply(text: pane, json: ["pane": pane, "branch": tree.branch, "base": tree.base, "directory": tree.path])
+            var box: String?
+            if inBox {
+                let name = Boxes.freeName(from: tree.branch.isEmpty ? (tree.path as NSString).lastPathComponent : tree.branch)
+                box = try await Boxes.startInBackground(name, folder: tree.path).name
+            }
+            let pane = tabs.openWorktree(tree, running: command, inBox: box, beside: call.request.pane, show: focus)
+            var json: [String: Any] = ["pane": pane, "branch": tree.branch, "base": tree.base, "directory": tree.path]
+            if let box { json["box"] = box }
+            return Reply(text: pane, json: json)
 
         case "merge":
             let name = arguments.next()
@@ -50,8 +58,8 @@ extension CommandRunner {
                 throw CommandError("you are in it; run this from \((trees.main as NSString).abbreviatingWithTildeInPath)")
             }
             // A command never stops somebody's program as a side effect.
-            if let busy = inside.first(where: { $0.session.foregroundProgram() != nil || $0.editor != nil }) {
-                throw CommandError("\(busy.session.foregroundProgram() ?? "an editor") is still running there, in \(busy.paneID ?? "a pane"); close that first")
+            if let busy = inside.first(where: { $0.busyWith != nil }) {
+                throw CommandError("\(busy.busyWith ?? "a program") is still running there, in \(busy.paneID ?? "a pane"); close that first")
             }
             let standing = try await trees.standing(of: tree)
             guard discards || standing.uncommitted == 0 && (standing.ahead == 0 || !tree.isOurs && !tree.branch.isEmpty) else {
@@ -59,7 +67,9 @@ extension CommandRunner {
             }
             await tabs.closeEverything(in: tree.path)
             try await trees.remove(tree, discarding: discards)
-            return Reply()
+            // Its box was only for it.
+            let boxes = await Boxes.removeInBackground(for: tree.path)
+            return Reply(text: boxes.isEmpty ? "" : "removed box \(boxes.joined(separator: ", "))", json: ["boxes": boxes])
 
         default:
             throw CommandError("didn't understand '\(action)'; see `whir help`", status: .usage)

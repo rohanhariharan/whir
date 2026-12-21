@@ -73,6 +73,70 @@ enum Chrome {
             .draw(in: rect)
     }
 
+    /// The size of every icon at the foot of the sidebar.
+    static let footSize: CGFloat = 13
+
+    /// A symbol at its own size for `pointSize`, centred on `centre`. Unlike
+    /// `draw`, nothing is stretched, so symbols drawn at one size all have the
+    /// same weight of line.
+    static func draw(_ name: String, at centre: NSPoint, pointSize: CGFloat = footSize, color: NSColor) {
+        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return }
+        let size = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
+        let tint = NSImage.SymbolConfiguration(paletteColors: [color])
+        guard let image = base.withSymbolConfiguration(size.applying(tint)) else { return }
+        let natural = image.size
+        // Each symbol has its own padding, so centre what is drawn, not the box.
+        let ink = inkBounds(name, image: image, pointSize: pointSize)
+        image.draw(in: NSRect(
+            x: half(centre.x - ink.midX), y: half(centre.y - ink.midY),
+            width: natural.width, height: natural.height
+        ))
+    }
+
+    /// To the nearest pixel on a Retina screen.
+    private static func half(_ value: CGFloat) -> CGFloat { (value * 2).rounded() / 2 }
+
+    private static var inks: [String: NSRect] = [:]
+
+    /// Where a symbol's marks are inside its image, top down, as drawn.
+    private static func inkBounds(_ name: String, image: NSImage, pointSize: CGFloat) -> NSRect {
+        let key = "\(name) \(pointSize)"
+        if let known = inks[key] { return known }
+        let scale: CGFloat = 4
+        let width = Int(ceil(image.size.width * scale)), height = Int(ceil(image.size.height * scale))
+        var found = NSRect(origin: .zero, size: image.size)
+        if width > 0, height > 0,
+           let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            image.draw(in: NSRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+            NSGraphicsContext.restoreGraphicsState()
+            if let data = context.data?.assumingMemoryBound(to: UInt8.self) {
+                var minX = width, maxX = -1, minY = height, maxY = -1
+                for row in 0..<height {
+                    for column in 0..<width where data[(row * width + column) * 4 + 3] > 40 {
+                        minX = min(minX, column); maxX = max(maxX, column)
+                        minY = min(minY, row); maxY = max(maxY, row)
+                    }
+                }
+                // Rows of the bitmap run from the top down here.
+                if maxX >= 0 {
+                    found = NSRect(x: CGFloat(minX) / scale, y: CGFloat(minY) / scale,
+                                   width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
+                }
+            }
+        }
+        inks[key] = found
+        return found
+    }
+
+    /// A number centred on `midY` by its digits, not by the line it sits on.
+    static func number(_ string: String, x: CGFloat, midY: CGFloat, font: NSFont, color: NSColor) {
+        NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
+            .draw(at: NSPoint(x: x, y: half(midY - font.ascender + font.capHeight / 2)))
+    }
+
     /// Fit the glyph inside `rect`, centred, keeping its aspect ratio.
     static func draw(
         _ name: String,
@@ -105,6 +169,8 @@ final class ChromeButton: NSView {
     var contextMenu: (() -> NSMenu?)?
     private let symbol: String
     private let label: String
+    /// Drawn at this size rather than fitted, as at the foot of the sidebar.
+    var pointSize: CGFloat?
     /// Something behind this button needs attention.
     var highlighted = false { didSet { if oldValue != highlighted { needsDisplay = true } } }
     var isEnabled = true { didSet { if oldValue != isEnabled { needsDisplay = true; setAccessibilityEnabled(isEnabled) } } }
@@ -144,13 +210,11 @@ final class ChromeButton: NSView {
             (pressed ? theme.selected : theme.hover).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
         }
-        Chrome.draw(
-            symbol,
-            in: bounds.insetBy(dx: 5.5, dy: 5.5),
-            color: highlighted ? theme.waiting
-                : !isEnabled ? theme.tertiary.withAlphaComponent(0.45)
-                : hovered ? theme.ink : theme.secondary
-        )
+        let color = highlighted ? theme.waiting
+            : !isEnabled ? theme.tertiary.withAlphaComponent(0.45)
+            : hovered ? theme.ink : theme.secondary
+        if let pointSize { return Chrome.draw(symbol, at: NSPoint(x: bounds.midX, y: bounds.midY), pointSize: pointSize, color: color) }
+        Chrome.draw(symbol, in: bounds.insetBy(dx: 5.5, dy: 5.5), color: color)
     }
 
     override func viewDidChangeEffectiveAppearance() {

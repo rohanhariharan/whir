@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toOpen = []
         tabs.removeOldLogs()
         Updates.shared.start()
+        BoxLifetime.shared.start()
         Updates.shared.showChanges(in: window)
         Updater.shared.restart = { [weak self] app in self?.restart(app) }
         Updater.shared.mayRestart = { [weak self] in self?.mayRestart() ?? true }
@@ -120,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         control.stop()
         PortTunnels.closeAll()
+        BoxLifetime.quitting()
         TerminalSession.waitForEndings()
     }
 

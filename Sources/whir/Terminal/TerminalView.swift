@@ -152,6 +152,13 @@ final class TerminalView: NSView, PaneContent {
     var onLongCommand: ((LongCommand) -> Void)?
     /// The command running now, if the shell says when it starts one.
     private var command: (started: Date, program: String?)?
+    /// What runs in it, as far as can be told. On a box ssh is always there,
+    /// so it goes by the marks: a command between starting and ending.
+    var busyWith: String? {
+        if let editor { return editor.program }
+        guard host?.box != nil else { return session.foregroundProgram() }
+        return command == nil ? nil : "a command"
+    }
     /// What you said when the program in front asked to read the clipboard, for
     /// as long as it runs.
     var clipboardAnswer: (program: pid_t, allowed: Bool)?
@@ -462,6 +469,27 @@ final class TerminalView: NSView, PaneContent {
     var usesTmux: Bool { host != nil && host?.user != "git" && !isPlain && Preferences.keepsRemote }
 
     private func connect() {
+        // A box that has stopped starts again first, if Settings allows.
+        if let box = host?.box, Preferences.startsBoxesForPanes, Boxes.state(of: box) == nil, Boxes.all().contains(box) {
+            ghostty?.write(ArraySlice("Starting box \(box)…\r\n".utf8))
+            requestRender()
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let problem: String?
+                do { _ = try Boxes.startAgain(box); problem = nil } catch let error as CommandError { problem = error.message } catch { problem = error.localizedDescription }
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if let problem { self.ghostty?.write(ArraySlice("\(problem)\r\n".utf8)) }
+                    self.open()
+                    // A fresh shell, so back to the box's folder.
+                    if problem == nil, let host = self.host, let start = Boxes.startLine(for: host) { self.run(start) }
+                }
+            }
+            return
+        }
+        open()
+    }
+
+    private func open() {
         ending = host.flatMap { Preferences.leftBehind[$0.destination] } ?? []
         session.start(
             gridSize, program: shellPath, directory: directory, host: host, far: usesTmux ? (far, ending) : nil, shared: !wasRefused, variables: controlVariables, log: log
@@ -474,11 +502,23 @@ final class TerminalView: NSView, PaneContent {
         isCutOff = true
         wasRefused = !isReady && !usesTmux
         isReady = false
-        // Whatever ran over there had no chance to put the terminal back.
-        let goesOn = session.place == .tmux
         let screen = ghostty?.isFullScreen == true ? "\u{1b}[?1049l" : ""
+        // Whatever ran over there had no chance to put the terminal back.
         let reset = screen + "\u{1b}[<99u\u{1b}[!p\u{1b}[?1000;1002;1003;1004;1006;2004;2026l\u{1b}[?25h\u{1b}[0m"
-        ghostty?.write(ArraySlice("\(reset)\r\nNot connected to \(host?.destination ?? "").\(goesOn ? " What was running there still is.\r\n" : " ")Press Return to connect.\r\n".utf8))
+        let say = { [weak self] (boxStopped: Bool) in
+            guard let self, self.isCutOff else { return }
+            // A box that stopped took what ran in it along.
+            let goesOn = self.session.place == .tmux && !boxStopped
+            let what = boxStopped ? "Box \(self.host?.shown ?? "") stopped." : "Not connected to \(self.host?.destination ?? "")."
+            self.ghostty?.write(ArraySlice("\(reset)\r\n\(what)\(goesOn ? " What was running there still is.\r\n" : " ")Press Return to connect.\r\n".utf8))
+            self.requestRender()
+        }
+        if let box = host?.box {
+            // The connection drops a moment before the box is gone.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { say(Boxes.state(of: box) == nil) }
+        } else {
+            say(false)
+        }
         updateRecords { $0.programEnded() }
         requestRender()
     }
@@ -500,7 +540,7 @@ final class TerminalView: NSView, PaneContent {
         programTimer?.invalidate()
         let timer = Timer(timeInterval: 0.6, repeats: true) { [weak self] _ in
             guard let self else { return }
-            let name = self.session.foregroundProgram()
+            let name = self.session.foregroundProgram().map { $0 == "ssh" ? self.host?.program ?? $0 : $0 }
             if let name { self.command?.program = name }
             guard name != self.program else { return }
             self.program = name
@@ -714,14 +754,22 @@ final class TerminalView: NSView, PaneContent {
     // MARK: - PaneContent
 
     var keyboardTarget: NSView { self }
-    var workingDirectory: String? { session.workingDirectory() ?? directory }
+    var workingDirectory: String? { session.workingDirectory() ?? boxFolder ?? directory }
+
+    /// A box shares its folder at the same path, so where a shell in it is,
+    /// inside that folder, is a folder on this Mac too.
+    var boxFolder: String? {
+        guard let box = host?.box, let here = farFolder, let shared = Boxes.sharedFolder(of: box),
+              here == shared || here.hasPrefix(shared + "/") else { return nil }
+        return here
+    }
     /// The folder a shell on another computer is in, over there, if it said.
     var farFolder: String? { host == nil ? nil : ghostty?.folder }
     /// A running program is its name; an idle shell is the folder it sits in.
     var title: String {
         let folder = ((workingDirectory ?? "") as NSString).abbreviatingWithTildeInPath
         let name = (folder as NSString).lastPathComponent
-        return host?.destination ?? editor?.file ?? program ?? (name.isEmpty ? session.shellName : name)
+        return host?.shown ?? editor?.file ?? program ?? (name.isEmpty ? session.shellName : name)
     }
     func shutDown() {
         // One that was never shown still has a shell to end.

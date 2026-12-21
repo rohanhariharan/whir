@@ -44,7 +44,7 @@ final class SettingsWindow: NSWindowController {
 
 enum SettingsPage: String, CaseIterable, Identifiable {
     static let key = "whir.settings.page"
-    case appearance = "Appearance", behavior = "Behavior", notifications = "Notifications", keyboard = "Keyboard", agents = "Agents"
+    case appearance = "Appearance", behavior = "Behavior", notifications = "Notifications", keyboard = "Keyboard", agents = "Agents", boxes = "Boxes"
 
     var id: Self { self }
 
@@ -55,6 +55,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .notifications: return "bell.fill"
         case .keyboard: return "keyboard.fill"
         case .agents: return "sparkles"
+        case .boxes: return "cube.fill"
         }
     }
 
@@ -65,6 +66,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .notifications: return 0xd4643f
         case .keyboard: return 0x6b6e76
         case .agents: return 0x8a5cc0
+        case .boxes: return 0x2f8a9c
         }
     }
 }
@@ -109,6 +111,7 @@ struct SettingsView: View {
                     case .notifications: NotificationSettings(sounds: .shared)
                     case .keyboard: KeyboardSettings()
                     case .agents: AgentSettings()
+                    case .boxes: BoxSettings()
                     }
                 }
                 .formStyle(.grouped)

@@ -12,7 +12,14 @@ extension TabHost {
             PaletteItem(title: host.destination, symbol: "network") { [weak self] in self?.connect(to: host) }
         }
         // By name alone, so that everything else ssh has been told counts too.
-        let known = RemoteHost.known().map { host -> PaletteItem in
+        let running = Set(Boxes.running().map(\.name))
+        let boxes = Boxes.all().map { name -> PaletteItem in
+            let folder = Boxes.sharedFolder(of: name).map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
+            return PaletteItem(title: name, detail: folder + (running.contains(name) ? "" : " · stopped"), symbol: "cube") { [weak self] in
+                self?.connect(to: Boxes.host(name))
+            }
+        }
+        let known = boxes + RemoteHost.known().map { host -> PaletteItem in
             var shown = item(RemoteHost(name: host.name))
             shown.detail = host.place
             return shown
@@ -32,6 +39,8 @@ extension TabHost {
     /// A session with its shell on another computer.
     func connect(to host: RemoteHost) {
         guard workspaces.indices.contains(activeWorkspace) else { return }
-        addSession(TerminalView(directory: nil, host: host), to: activeWorkspace, show: true)
+        let terminal = TerminalView(directory: nil, host: host)
+        addSession(terminal, to: activeWorkspace, show: true)
+        if let start = Boxes.startLine(for: host) { terminal.run(start) }
     }
 }

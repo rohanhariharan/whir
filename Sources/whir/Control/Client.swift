@@ -21,6 +21,8 @@ enum Client {
             return showVersion(json: json != nil)
         case "doctor":
             return Doctor.run(json: json != nil)
+        case "box":
+            return BoxCommand.run(Array(words.dropFirst()), json: json != nil)
         case "guide":
             print(guide)
             return 0
@@ -157,7 +159,7 @@ enum Client {
 
       list                                  every workspace, session and pane
       split [right|down] [-- command]       open a pane where there is room; prints its name
-            --pane p1  --cwd folder  --on computer  --shell fish  --focus
+            --pane p1  --cwd folder  --on computer  --box name  --shell fish  --focus
       open <file>                           show a file, kept up to date; prints the pane
             --right|--down  --pane p1  --focus
       diff [branch or commit]               show what has changed, kept up to date; prints the pane
@@ -182,11 +184,12 @@ enum Client {
       events [pane...]                      a line for everything that happens, as it does
             --timeout seconds
       worktree new <branch> [-- command]    a copy of the project on its own branch; prints a pane
-            --from branch  --focus
+            --from branch  --box  --focus
       worktree                              every copy, and what isn't merged yet
       worktree merge [branch]               into the branch it came from
       worktree remove <branch>              if nothing would be lost
             --discard
+      box                                   Linux VMs with one folder inside; see whir box help
       screenshot [pane] [file.png]          prints where it was saved
       focus <pane>|left|right|up|down       move the keyboard
       focus waiting                         go to the next agent that needs an answer
@@ -196,7 +199,7 @@ enum Client {
       browser open <address>                open a page beside this pane
       browser <command>                     see `whir help browser`
 
-      tab new|next|close     workspace new     sidebar     settings
+      tab new|next|close     workspace new     sidebar     settings [page]
       version     doctor                    what is installed, and whether it all works
       guide                                 how an agent should use all this
       skill install [folder]                save that guide where Claude Code finds it

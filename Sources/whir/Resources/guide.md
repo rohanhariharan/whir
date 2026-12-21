@@ -170,6 +170,28 @@ merge the base branch into its own, settle it there, and try again. `remove`
 refuses to lose work. Add `--discard` only if the person said to throw it away.
 Merge into the person's branch only if they asked for the result there.
 
+## Running something in a box
+
+A box is a small Linux VM with one folder from the Mac in it, at the same path,
+and nothing else: not the home folder, keys or other projects. Use one when the
+person asks for it, or for work that could harm the Mac, such as an install
+script you don't trust. Boxes need Apple silicon and macOS 26; `whir doctor` says
+whether they can run.
+
+```sh
+pane=$(whir worktree new fix-checkout --box -- claude)   # a worktree, a box for it, an agent in it
+whir box new                             # a box for the folder you are in; prints its name
+whir box ssh fix-checkout -- make test   # run one command in it, in its folder
+whir split --box fix-checkout            # a pane on it
+whir box                                 # the boxes, and which are running
+```
+
+Claude Code, OpenCode and Codex are in every box, as are git, node, python and
+ssh. Each agent has one sign-in that every box shares; if it asks to sign in,
+tell the person: they sign in once, in a pane on any box. `whir worktree remove`
+removes the worktree's box too. A box stops by itself when nothing has used it
+for a while, and starts again for its panes.
+
 ## Showing a document
 
 When you have written something for the person to read, such as a plan, a report

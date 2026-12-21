@@ -144,13 +144,41 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         }
     }
     var onSelectAgent: ((String) -> Void)?
-    let background = BackgroundTasksView()
+    private let boxesButton = CountButton(.box, name: "boxes running", label: "Boxes")
+    private let boxesList = BoxesList()
+    var onSelectBox: ((String) -> Void)?
+    var onStopBox: ((String) -> Void)?
+    private var boxesPopover: Popover?
+    /// Linux VMs running for agents.
+    var boxes: [BoxInfo] = [] {
+        didSet {
+            guard oldValue != boxes else { return }
+            boxesList.boxes = boxes
+            boxesButton.count = boxes.count
+            boxesPopover?.wanted = boxesList.wanted
+            if boxes.isEmpty { boxesPopover?.close() }
+            needsLayout = true
+        }
+    }
+    private let tasksButton = CountButton(.tasks, name: "background tasks", label: "Background tasks")
+    private let tasksList = TasksList()
+    private var tasksPopover: Popover?
     var tasks: [TaskInfo] {
-        get { background.tasks }
-        set { background.tasks = newValue }
+        get { tasksList.tasks }
+        set {
+            guard newValue != tasksList.tasks else { return }
+            tasksList.tasks = newValue
+            tasksButton.count = newValue.count
+            tasksPopover?.wanted = tasksList.wanted
+            if newValue.isEmpty { tasksPopover?.close() }
+            needsLayout = true
+        }
     }
     private let update = UpdateButton()
     private let footerHeight: CGFloat = 42
+    /// The row for boxes and tasks, above the footer, while there are any.
+    private let runningRow: CGFloat = ChromeButton.size + 4
+    private var hasRunningRow: Bool { !boxes.isEmpty || !tasks.isEmpty }
     /// A newer Whir there is to get.
     var newVersion: String? {
         didSet {
@@ -187,6 +215,8 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         newSession.contextMenu = { [weak self] in self?.newSessionMenu?() }
         newWorkspace.onClick = { [weak self] in self?.onNewWorkspace?() }
         openProject.onClick = { [weak self] in self?.onOpenProject?() }
+        openProject.pointSize = Chrome.footSize
+        remoteButton.pointSize = Chrome.footSize
         addSubview(openProject)
         agentsButton.onClick = { [weak self] in self?.toggleAgents() }
         agentsList.onSelect = { [weak self] id in
@@ -199,13 +229,22 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         update.onClick = { MainActor.assumeIsolated { Updates.shared.get() } }
         update.onResize = { [weak self] in self?.placeUpdate() }
         addSubview(update)
-        background.onOpen = { [weak self] in self?.onOpenTask?($0) }
-        background.onEnd = { [weak self] in self?.onEndTask?($0) }
-        background.onResize = { [weak self] in
-            self?.needsLayout = true
-            self?.needsDisplay = true
+        tasksList.onOpen = { [weak self] id in
+            self?.tasksPopover?.close()
+            self?.onOpenTask?(id)
         }
-        addSubview(background)
+        tasksList.onEnd = { [weak self] in self?.onEndTask?($0) }
+        tasksButton.onClick = { [weak self] in self?.toggleTasks() }
+        boxesButton.onClick = { [weak self] in self?.toggleBoxes() }
+        boxesList.onSelect = { [weak self] name in
+            self?.boxesPopover?.close()
+            self?.onSelectBox?(name)
+        }
+        boxesList.onStop = { [weak self] in self?.onStopBox?($0) }
+        boxesButton.isHidden = true
+        tasksButton.isHidden = true
+        addSubview(boxesButton)
+        addSubview(tasksButton)
         addSubview(newSession)
         addSubview(newWorkspace)
     }
@@ -227,11 +266,16 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         openProject.frame = NSRect(x: inset, y: bounds.height - (footerHeight + size) / 2, width: size, height: size)
         agentsButton.frame = openProject.frame.offsetBy(dx: size + 2, dy: 0)
         remoteButton.frame = agentsButton.frame.offsetBy(dx: size + 2, dy: 0)
+        // What is running, each only while something is, on a row of their
+        // own above, so they never crowd the buttons below.
+        var x = inset
+        for (button, isShown) in [(boxesButton, !boxes.isEmpty), (tasksButton, !tasks.isEmpty)] {
+            button.isHidden = !isShown
+            guard isShown else { continue }
+            button.frame = NSRect(x: x, y: openProject.frame.minY - runningRow, width: button.width, height: size)
+            x = button.frame.maxX + 2
+        }
         placeUpdate()
-        // Open, it lies over the sessions, up to about half way.
-        background.room = ((bounds.height - Chrome.barHeight) * 0.55).rounded()
-        let reach = background.reach
-        background.frame = NSRect(x: inset, y: bounds.height - footerHeight - reach, width: bounds.width - inset * 2, height: reach)
         arrange()
     }
 
@@ -263,6 +307,39 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     }
 
     func closeAgents() { agentsPopover?.close() }
+
+    // MARK: - Boxes and tasks
+
+    private var boxesClosed = Date.distantPast
+    private var tasksClosed = Date.distantPast
+
+    func toggleBoxes() {
+        if let boxesPopover { return boxesPopover.close() }
+        guard let host = superview, !boxes.isEmpty, Date().timeIntervalSince(boxesClosed) > 0.3 else { return }
+        let popover = Popover(boxesList, size: boxesList.wanted)
+        popover.onClose = { [weak self] in
+            self?.boxesPopover = nil
+            self?.boxesButton.isOpen = false
+            self?.boxesClosed = Date()
+        }
+        boxesPopover = popover
+        boxesButton.isOpen = true
+        popover.show(in: host, beside: boxesButton)
+    }
+
+    func toggleTasks() {
+        if let tasksPopover { return tasksPopover.close() }
+        guard let host = superview, !tasks.isEmpty, Date().timeIntervalSince(tasksClosed) > 0.3 else { return }
+        let popover = Popover(tasksList, size: tasksList.wanted)
+        popover.onClose = { [weak self] in
+            self?.tasksPopover = nil
+            self?.tasksButton.isOpen = false
+            self?.tasksClosed = Date()
+        }
+        tasksPopover = popover
+        tasksButton.isOpen = true
+        popover.show(in: host, beside: tasksButton)
+    }
 
     var agentsShown: Bool { agentsButton.isOpen }
     private var agentsClosed = Date.distantPast
@@ -379,7 +456,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
                 let view = stale.removeValue(forKey: key) ?? {
                     let fresh = WorkingDots(frame: .zero)
                     dots[key] = fresh
-                    addSubview(fresh, positioned: .below, relativeTo: background)
+                    addSubview(fresh, positioned: .below, relativeTo: openProject)
                     return fresh
                 }()
                 let size = WorkingDots.size
@@ -419,7 +496,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     private var viewport: NSRect {
         NSRect(
             x: 0, y: Chrome.barHeight,
-            width: bounds.width, height: max(0, bounds.height - Chrome.barHeight - footerHeight - background.restingHeight)
+            width: bounds.width, height: max(0, bounds.height - Chrome.barHeight - footerHeight - (hasRunningRow ? runningRow : 0))
         )
     }
 

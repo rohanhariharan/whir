@@ -2,7 +2,21 @@ import AppKit
 
 /// Settings that are not about sound.
 enum Preferences {
-    private static let defaults = UserDefaults.standard
+    private static let defaults = appDefaults
+
+    /// The app's own. `whir` typed in a pane runs from a link, outside the app,
+    /// and would otherwise read a set of its own that Settings never writes.
+    static let appDefaults: UserDefaults = {
+        guard Bundle.main.bundleIdentifier == nil else { return .standard }
+        var size = UInt32(PATH_MAX)
+        var buffer = [CChar](repeating: 0, count: Int(size))
+        guard _NSGetExecutablePath(&buffer, &size) == 0, let real = realpath(buffer, nil) else { return .standard }
+        defer { free(real) }
+        // Whir.app/Contents/MacOS/whir, and Whir.app/Contents/Info.plist.
+        let plist = URL(fileURLWithPath: String(cString: real)).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")
+        guard let info = NSDictionary(contentsOf: plist), let id = info["CFBundleIdentifier"] as? String else { return .standard }
+        return UserDefaults(suiteName: id) ?? .standard
+    }()
     private static let optionKey = "whir.keyboard.optionIsMeta"
 
     /// Option either types accents and symbols, as it does everywhere on a Mac,
@@ -99,6 +113,49 @@ enum Preferences {
     static var leftBehind: [String: [String]] {
         get { defaults.dictionary(forKey: "whir.leftBehind") as? [String: [String]] ?? [:] }
         set { defaults.set(newValue.filter { !$0.value.isEmpty }.mapValues { Array($0.suffix(50)) }, forKey: "whir.leftBehind") }
+    }
+
+    // MARK: - Boxes
+
+    /// A box nothing has used for this many minutes stops. 0 for never.
+    static var boxIdleMinutes: Int {
+        get { defaults.object(forKey: "whir.boxes.idleMinutes") as? Int ?? 15 }
+        set { defaults.set(newValue, forKey: "whir.boxes.idleMinutes") }
+    }
+
+    /// The kernel new boxes start with. Nil for Whir's choice.
+    static var boxKernel: String? {
+        get { defaults.string(forKey: "whir.boxes.kernel") }
+        set { defaults.set(newValue, forKey: "whir.boxes.kernel") }
+    }
+
+    static var boxCPUs: Int {
+        get { defaults.object(forKey: "whir.boxes.cpus") as? Int ?? 4 }
+        set { defaults.set(newValue, forKey: "whir.boxes.cpus") }
+    }
+
+    /// In MB.
+    static var boxMemory: Int {
+        get { defaults.object(forKey: "whir.boxes.memory") as? Int ?? 2048 }
+        set { defaults.set(newValue, forKey: "whir.boxes.memory") }
+    }
+
+    /// The agents whose sign-in every box shares.
+    static var boxSignIns: [String] {
+        get { defaults.stringArray(forKey: "whir.boxes.signIns") ?? ["claude", "opencode", "codex"] }
+        set { defaults.set(newValue, forKey: "whir.boxes.signIns") }
+    }
+
+    /// Quitting Whir stops every box, rather than leaving them running.
+    static var stopsBoxesOnQuit: Bool {
+        get { defaults.bool(forKey: "whir.boxes.stopOnQuit") }
+        set { defaults.set(newValue, forKey: "whir.boxes.stopOnQuit") }
+    }
+
+    /// A pane on a box that isn't running starts it, as after the Mac restarts.
+    static var startsBoxesForPanes: Bool {
+        get { defaults.object(forKey: "whir.boxes.startForPanes") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "whir.boxes.startForPanes") }
     }
 
     static var quitting: Quitting {

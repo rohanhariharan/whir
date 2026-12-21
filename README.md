@@ -30,7 +30,9 @@ it once, then choose Open Anyway in System Settings → Privacy & Security.
 
 ## Build
 
-You need macOS 14 or later, Xcode, and zig 0.17 (`brew install zig`).
+You need macOS 14 or later, Xcode, and zig 0.17 (`brew install zig`). The box
+helper in `Box/` needs Xcode 26 or later; `Scripts/build-app.sh` builds it into
+the app.
 
 ```sh
 Scripts/build-libghostty.sh   # once; takes a few minutes
@@ -250,9 +252,9 @@ won't lose work without `--discard` or stop a program that is running there.
 `whir bg -- npm run dev` runs a command out of sight. It belongs to no pane, so
 it outlasts the one it was started from, and can be kept when you quit.
 
-While there are any, the foot of the sidebar has a Background Tasks button. It
-opens upwards to show each one, how long it has run, and how it ended. Press a
-task to open it beside you. Closing that pane puts it back if it is still
+While there are any, a button above the foot of the sidebar says how many. It
+opens a list of each one, how long it has run, and how it ended. Press a task to
+open it beside you. Closing that pane puts it back if it is still
 running; the cross in the list stops it. The last ten to finish are kept.
 
 What each task prints is also written to `~/Library/Logs/Whir`, in files only you
@@ -341,7 +343,22 @@ reached. tmux stays out of sight: Whir uses its control mode, on a socket of its
 settings aren't touched. Settings → Behavior turns this off. Without tmux you get a plain
 shell, and Return starts a new one.
 
-Marks beside commands, Copy Last Output and the project pane are for this Mac only.
+## Boxes
+
+A box is a small Linux VM with one folder from your Mac in it, at the same path,
+and nothing else from your home folder. Claude Code, OpenCode and Codex are
+already in it, and you sign in to each once for all boxes. Boxes need Apple
+silicon and macOS 26 or later.
+
+```sh
+whir worktree new fix-checkout --box -- claude   # a worktree, a box for it, an agent in it
+whir box new                                     # a box for the folder you are in
+whir split --box my-project                      # a pane on it
+```
+
+The first box downloads a Linux kernel and builds the image the others start
+from. Settings → Boxes chooses the kernel, size and sign-ins, and when idle
+boxes stop. `whir box help` lists the rest.
 
 ## Default terminal
 

@@ -110,6 +110,14 @@ final class TabHost: NSView {
         sidebar.onOpenRemote = { [weak self] in self?.chooseComputer() }
         sidebar.onOpenProject = { [weak self] in self?.openProject() }
         sidebar.onSelectAgent = { [weak self] id in self?.revealAgent(id) }
+        sidebar.onSelectBox = { [weak self] name in self?.connect(to: Boxes.host(name)) }
+        sidebar.onStopBox = { [weak self] name in
+            // It takes a moment to stop, so not on the main thread.
+            DispatchQueue.global(qos: .userInitiated).async {
+                Boxes.stop(name)
+                DispatchQueue.main.async { self?.refresh() }
+            }
+        }
         sidebar.onOpenTask = { [weak self] id in
             guard let self, let task = self.tasks.first(where: { $0.panel.id == id }) else { return }
             self.open(task)
@@ -467,7 +475,7 @@ final class TabHost: NSView {
                 if !checkout.branch.isEmpty { place += " · " + checkout.branch }
             }
             return AgentInfo(
-                id: panel.id, program: program, name: known?.name ?? terminal.host?.destination ?? program, folder: place,
+                id: panel.id, program: program, name: known?.name ?? terminal.host?.shown ?? program, folder: place,
                 activity: terminal.activity, since: terminal.activitySince
             )
         }.sorted(by: AgentInfo.order)
@@ -999,6 +1007,7 @@ final class TabHost: NSView {
             )
         }
         sidebar.activeWorkspace = activeWorkspace
+        sidebar.boxes = BoxInfo.running
         sidebar.tasks = tasks.map { TaskInfo(id: $0.panel.id, title: $0.title, command: $0.command, time: $0.time, state: $0.state) }
         sidebar.newVersion = MainActor.assumeIsolated { Updates.shared.available }
         let agents = self.agents
@@ -1023,7 +1032,7 @@ final class TabHost: NSView {
 
     private static func info(_ panel: PanelView) -> PaneInfo {
         // An idle shell is named by its folder already.
-        let program = panel.terminal.map { $0.editor?.program ?? $0.program ?? ($0.host == nil ? nil : "ssh") } ?? panel.heading.program
+        let program = panel.terminal.map { $0.editor?.program ?? $0.program ?? $0.host?.program } ?? panel.heading.program
         let folder = panel.terminal?.session.workingDirectory().map { (($0 as NSString).abbreviatingWithTildeInPath as NSString).lastPathComponent }
         return PaneInfo(
             id: panel.id, title: panel.content.title, detail: program == nil ? "" : folder ?? "",

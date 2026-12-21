@@ -11,7 +11,10 @@ extension TabHost {
     }
 
     private func panels(in folder: String) -> [PanelView] {
-        (workspaces.flatMap(\.sessions) + tasks.compactMap(\.shelf)).flatMap { $0.allPanels() }.filter { panel in
+        let boxes = Set(Boxes.boxes(for: folder))
+        return (workspaces.flatMap(\.sessions) + tasks.compactMap(\.shelf)).flatMap { $0.allPanels() }.filter { panel in
+            // A pane on a box made for the folder is in it, wherever its shell is.
+            if let box = panel.terminal?.host?.box, boxes.contains(box) { return true }
             // A page in the browser has nothing to do with the folder.
             guard panel.browser == nil, let path = panel.reader?.file.path ?? panel.project?.folder ?? panel.content.workingDirectory else { return false }
             return Self.holds(folder, path)
@@ -36,11 +39,15 @@ extension TabHost {
 
     /// A session in the copy. Returns the name of its pane.
     @discardableResult
-    func openWorktree(_ tree: Worktrees.Tree, running command: String?, beside pane: String? = nil, show: Bool) -> String {
+    func openWorktree(_ tree: Worktrees.Tree, running command: String?, inBox box: String? = nil, beside pane: String? = nil, show: Bool) -> String {
         let workspace = pane.flatMap { find(pane: $0) }.flatMap { place(of: $0.session)?.workspace } ?? activeWorkspace
-        let terminal = TerminalView(directory: tree.path)
+        let host = box.map(Boxes.host)
+        let terminal = TerminalView(directory: tree.path, host: host)
         let session = addSession(terminal, to: workspace, show: show)
-        if let command { terminal.run(command) }
+        // In a box the shell starts at home, so it goes to the copy first.
+        let start = host.flatMap(Boxes.startLine)
+        let line = [start, command].compactMap { $0 }.joined(separator: " && ")
+        if !line.isEmpty { terminal.run(line) }
         return session.allPanels()[0].id
     }
 
@@ -74,12 +81,18 @@ extension TabHost {
         alert.window.initialFirstResponder = form.field
         alert.beginSheetModal(for: window) { [weak self] answer in
             guard answer == .alertFirstButtonReturn, let self else { return }
-            let agent = form.agent
+            let agent = form.agent, inBox = form.inBox
             UserDefaults.standard.set(agent?.command ?? "", forKey: Self.lastAgent)
+            if form.boxSwitch != nil { UserDefaults.standard.set(inBox, forKey: "whir.worktree.box") }
             Task { @MainActor in
                 do {
                     let tree = try await trees.add(Worktrees.branchName(from: form.field.stringValue))
-                    self.openWorktree(tree, running: agent?.command, show: true)
+                    var box: String?
+                    if inBox {
+                        let name = Boxes.freeName(from: tree.branch.isEmpty ? (tree.path as NSString).lastPathComponent : tree.branch)
+                        box = try await Boxes.startInBackground(name, folder: tree.path).name
+                    }
+                    self.openWorktree(tree, running: agent?.command, inBox: box, show: true)
                 } catch {
                     // Back to the form, as it was left, once this is read.
                     self.complain(error, in: window) {
@@ -119,6 +132,8 @@ extension TabHost {
         else { words = "It has \(standing.words) that \(tree.base.isEmpty ? "no other branch has" : "\(base) doesn't"). Changes have to be committed before they can be merged." }
         let running = programs(in: tree.path)
         if !running.isEmpty { words += " \(ListFormatter.localizedString(byJoining: running)) \(running.count == 1 ? "is" : "are") still running there, and deleting the worktree stops \(running.count == 1 ? "it" : "them")." }
+        let boxes = Boxes.boxes(for: tree.path)
+        if !boxes.isEmpty { words += " Deleting it removes its box, \(ListFormatter.localizedString(byJoining: boxes)), too." }
         alert.informativeText = words
 
         var answers: [() -> Void] = []
@@ -162,6 +177,7 @@ extension TabHost {
                     guard now == seen else { self?.askToFinish(tree, now, trees, in: window); return }
                     await self?.closeEverything(in: tree.path)
                     try await trees.remove(tree, discarding: discarding)
+                    _ = await Boxes.removeInBackground(for: tree.path)
                     self?.refresh()
                 } catch { self?.complain(error, in: window) }
             }
@@ -181,7 +197,8 @@ extension TabHost {
     private func programs(in folder: String) -> [String] {
         var names: [String] = []
         for terminal in terminals(in: folder) {
-            for name in [terminal.editor?.program ?? terminal.program].compactMap({ $0 }) + terminal.session.backgroundPrograms() where !names.contains(name) { names.append(name) }
+            let main = terminal.host?.box == nil ? terminal.editor?.program ?? terminal.program : terminal.busyWith
+            for name in [main].compactMap({ $0 }) + terminal.session.backgroundPrograms() where !names.contains(name) { names.append(name) }
         }
         return names
     }
@@ -200,13 +217,17 @@ private final class WorktreeForm: NSView {
     let field = NSTextField()
     private let picker = NSPopUpButton()
     private let agents: [CodingAgent]
+    /// Only where boxes can run.
+    let boxSwitch: NSButton? = Boxes.unavailable == nil ? NSButton(checkboxWithTitle: "In a box", target: nil, action: nil) : nil
+    var inBox: Bool { boxSwitch?.state == .on }
 
     /// Nil for a plain shell.
     var agent: CodingAgent? { agents[safe: picker.indexOfSelectedItem] }
 
     init(agents: [CodingAgent], chosen: String?, name: String) {
         self.agents = agents
-        super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 58))
+        let extra: CGFloat = Boxes.unavailable == nil ? 26 : 0
+        super.init(frame: NSRect(x: 0, y: 0, width: 260, height: 58 + extra))
         picker.addItems(withTitles: agents.map(\.name) + ["No agent"])
         picker.selectItem(at: agents.firstIndex { $0.command == chosen } ?? (chosen == "" ? agents.count : 0))
         field.stringValue = name
@@ -214,13 +235,20 @@ private final class WorktreeForm: NSView {
         for (index, (title, control)) in [("Agent", picker as NSView), ("Branch", field)].enumerated() {
             let label = NSTextField(labelWithString: title)
             label.alignment = .right
-            label.frame = NSRect(x: 0, y: index == 0 ? 35 : 3, width: 54, height: 18)
-            control.frame = NSRect(x: 62, y: index == 0 ? 31 : 1, width: 198, height: index == 0 ? 26 : 23)
+            label.frame = NSRect(x: 0, y: (index == 0 ? 35 : 3) + extra, width: 54, height: 18)
+            control.frame = NSRect(x: 62, y: (index == 0 ? 31 : 1) + extra, width: 198, height: index == 0 ? 26 : 23)
             control.setAccessibilityLabel(title)
             addSubview(label)
             addSubview(control)
         }
         picker.nextKeyView = field
+        if let boxSwitch {
+            boxSwitch.state = UserDefaults.standard.bool(forKey: "whir.worktree.box") ? .on : .off
+            boxSwitch.toolTip = "A Linux VM with only this worktree in it. Claude Code, OpenCode and Codex are there."
+            boxSwitch.frame = NSRect(x: 60, y: 0, width: 200, height: 20)
+            addSubview(boxSwitch)
+            field.nextKeyView = boxSwitch
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }

@@ -5,10 +5,10 @@ extension CommandRunner {
     func pane(_ name: String, _ arguments: inout Arguments, _ call: Call) async throws -> Reply? {
         switch name {
         case "list": return try list(&arguments, call)
-        case "split", "panel": return try split(&arguments, call)
+        case "split", "panel": return try await split(&arguments, call)
         case "open": return try await open(&arguments, call)
         case "diff": return try await diff(&arguments, call)
-        case "new": return try new(&arguments, call)
+        case "new": return try await new(&arguments, call)
         case "bg": return try background(&arguments, call)
         case "log": return try log(&arguments)
         case "follow": return try await follow(&arguments, call)
@@ -118,6 +118,12 @@ extension CommandRunner {
     }
 
     private func computer(_ arguments: inout Arguments, _ directory: String?) throws -> RemoteHost? {
+        if let box = try arguments.option("--box") {
+            guard Boxes.isName(box) else { throw CommandError("'\(box)' isn't a box name", status: .usage) }
+            guard directory == nil else { throw CommandError("--cwd is a folder on this Mac, so it can't go with --box", status: .usage) }
+            guard Boxes.all().contains(box) else { throw CommandError("there is no box \(box); make one with whir box new \(box)") }
+            return Boxes.host(box)
+        }
         guard let name = try arguments.option("--on") else { return nil }
         guard let host = RemoteHost(destination: name) else { throw CommandError("'\(name)' isn't a computer; write name, user@name or user@name:port", status: .usage) }
         guard directory == nil else { throw CommandError("--cwd is a folder on this Mac, so it can't go with --on", status: .usage) }
@@ -149,10 +155,17 @@ extension CommandRunner {
         return room.axis
     }
 
-    private func split(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
+    /// A box that has stopped starts again for a pane on it.
+    private func wake(_ host: RemoteHost?) async throws {
+        guard let box = host?.box, Boxes.state(of: box)?.ready != true, let folder = Boxes.sharedFolder(of: box) else { return }
+        _ = try await Boxes.startInBackground(box, folder: folder)
+    }
+
+    private func split(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
         var target = try stage(arguments.option("--pane").map(place) ?? here(call))
         let given = try directory(&arguments, call)
         let host = try computer(&arguments, given) ?? (given == nil ? target.panel.terminal?.host : nil)
+        try await wake(host)
         // The same shell as the pane it splits, unless told otherwise.
         let program = try shell(&arguments, host) ?? (host == nil ? target.panel.terminal?.shellPath : nil)
         let directory = given ?? target.panel.content.workingDirectory
@@ -167,7 +180,9 @@ extension CommandRunner {
             throw CommandError("could not split \(target.panel.id)")
         }
         if focus { tabs.reveal(fresh, in: target.session) }
-        if let command { terminal.run(command) }
+        // A box has one folder, and that is where its panes start.
+        if let start = host.flatMap(Boxes.startLine) { terminal.run(command.map { start + " && " + $0 } ?? start) }
+        else if let command { terminal.run(command) }
         return Reply(text: fresh.id, json: ["pane": fresh.id, "session": target.session.id])
     }
 
@@ -289,10 +304,11 @@ extension CommandRunner {
         return Reply(text: fresh.id, json: ["pane": fresh.id, "project": repository.root])
     }
 
-    private func new(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
+    private func new(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
         // With every pane closed there is no here, and this opens the first.
         let here = tabs.current == nil ? nil : try stage(here(call))
         let given = try directory(&arguments, call), host = try computer(&arguments, given)
+        try await wake(host)
         let program = try shell(&arguments, host)
         let directory = given ?? (here.map { $0.panel.content.workingDirectory } ?? call.request.directory)
         let focus = arguments.flag("--focus")
@@ -329,6 +345,11 @@ extension CommandRunner {
         case ("workspace", "new"): tabs.addWorkspace()
         case ("sidebar", nil): tabs.toggleSidebar()
         case ("settings", nil): SettingsWindow.shared.show()
+        case let ("settings", page?):
+            guard let found = SettingsPage.allCases.first(where: { $0.rawValue.lowercased() == page.lowercased() }) else {
+                throw CommandError("there is no settings page '\(page)'; there is \(SettingsPage.allCases.map { $0.rawValue.lowercased() }.joined(separator: ", "))", status: .usage)
+            }
+            SettingsWindow.shared.show(page: found)
         default: throw CommandError("didn't understand '\(action ?? name)'; see `whir help`", status: .usage)
         }
         return Reply()

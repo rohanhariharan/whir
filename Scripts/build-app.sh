@@ -38,10 +38,32 @@ cp App/Info.plist $app/Contents/Info.plist
 plutil -replace CFBundleVersion -string "$(git rev-list --count HEAD)" $app/Contents/Info.plist
 version=$(plutil -extract CFBundleShortVersionString raw $app/Contents/Info.plist)
 
+# Boxes run in a helper of their own, built on Apple's Containerization. It
+# only runs on Apple silicon with macOS 26, so it is built for arm64 alone.
+(cd Box && swift build -c release --arch arm64)
+mkdir -p $app/Contents/Helpers
+cp "$(cd Box && swift build -c release --arch arm64 --show-bin-path)/whir-box" $app/Contents/Helpers/whir-box
+strip -S -x $app/Contents/Helpers/whir-box
+mkdir -p $app/Contents/Resources/Licenses/whir-box
+for package in Box/.build/checkouts/*(/); do
+  for file in $package/LICENSE*(N.) $package/COPYING*(N.); do
+    cp $file $app/Contents/Resources/Licenses/whir-box/${package:t}.txt
+    break
+  done
+  for file in $package/NOTICE*(N.); do
+    cp $file "$app/Contents/Resources/Licenses/whir-box/${package:t} notice.txt"
+    break
+  done
+done
+
 identity=${WHIR_SIGN_IDENTITY:--}
 sign=(--force --options runtime --entitlements App/whir.entitlements --sign $identity)
 # Notarizing needs a time from Apple's server, which only a real identity gets.
 [[ $identity == - ]] || sign+=(--timestamp)
+# The helper first, with the one entitlement it needs to make VMs.
+helper=(--force --options runtime --entitlements Box/vz.entitlements --sign $identity)
+[[ $identity == - ]] || helper+=(--timestamp)
+codesign $helper $app/Contents/Helpers/whir-box
 codesign $sign $app
 codesign --verify --strict --deep $app
 
