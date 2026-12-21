@@ -595,7 +595,7 @@ def updates(site):
     doubt = "doesn\u2019t understand"
     check("a web page in place of an answer", lambda: has(ask(b"<html>Sign in to Wi-Fi</html>"), doubt, "checked: false"))
     check("a missing page", lambda: has(ask({"version": "9.9"}, status=404), doubt, "available: none"))
-    check("an endless one", lambda: has(ask(b'{"version": "9.9"}' + b" " * 9000), doubt, "available: none"))
+    check("an endless one", lambda: has(ask(b'{"version": "9.9"}' + b" " * 70000), doubt, "available: none"))
     for odd in ("9.9; rm", "<b>9.9</b>", "99999.1", "9", "v9.9", "", "9.9\n", "\u0669.\u0669", 9.9, None):
         check(f"  or {odd!r}", lambda: has(ask({"version": odd}), doubt, "available: none"))
     check("the same version", lambda: same(ask({"version": "0.2"}), none))

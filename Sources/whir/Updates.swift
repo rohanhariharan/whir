@@ -36,6 +36,10 @@ final class Updates: ObservableObject {
     private static let automaticKey = "whir.updates.automatic"
     private static let latestKey = "whir.updates.latest"
     private static let lastKey = "whir.updates.last"
+    /// The version this Mac last opened, so a new one can say what changed.
+    private static let openedKey = "whir.updates.opened"
+    /// What is new in the version being installed, kept across the restart.
+    static let changesKey = "whir.updates.changes"
 
     private init() {
         let environment = ProcessInfo.processInfo.environment, defaults = UserDefaults.standard
@@ -111,7 +115,7 @@ final class Updates: ObservableObject {
         var data = Data()
         for try await byte in bytes {
             data.append(byte)
-            if data.count > 4096 { throw NotUnderstood() }
+            if data.count > 64 << 10 { throw NotUnderstood() }
         }
         guard let answer = try? JSONDecoder().decode(Updater.Release.self, from: data), Self.parts(answer.version) != nil else { throw NotUnderstood() }
         return answer
@@ -143,4 +147,37 @@ final class Updates: ObservableObject {
     }
 
     func openPage() { NSWorkspace.shared.open(Self.page) }
+
+    // MARK: - What changed
+
+    /// What is new in this version, once: the first time it opens after an
+    /// older one. Nil the first time Whir opens at all.
+    func changesSinceLastOpened() async -> Updater.Changes? {
+        guard let version else { return nil }
+        // A test copy is told what it was before, and remembers nothing.
+        if isTest {
+            guard let before = ProcessInfo.processInfo.environment["WHIR_OPENED"], Self.isNewer(version, than: before),
+                  let answer = try? await ask(), answer.version == version else { return nil }
+            return answer.signedChanges
+        }
+        let defaults = UserDefaults.standard
+        // Versions before this one didn't keep track, but they did check.
+        let before = defaults.string(forKey: Self.openedKey) ?? (lastCheck != nil ? "0.0" : nil)
+        defaults.set(version, forKey: Self.openedKey)
+        let kept = Updater.Changes(saved: defaults.dictionary(forKey: Self.changesKey))
+        defaults.removeObject(forKey: Self.changesKey)
+        guard let before, Self.isNewer(version, than: before) else { return nil }
+        if let kept, kept.version == version { return kept }
+        // Updated some other way: ask, unless you said not to.
+        guard isAutomatic, let answer = try? await ask(), answer.version == version else { return nil }
+        return answer.signedChanges
+    }
+
+    /// Show what is new in this version over the window.
+    func showChanges(in window: NSWindow) {
+        Task { @MainActor in
+            guard let changes = await changesSinceLastOpened() else { return }
+            ChangesSheet.show(changes, over: window)
+        }
+    }
 }

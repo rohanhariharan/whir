@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toOpen = []
         tabs.removeOldLogs()
         Updates.shared.start()
+        Updates.shared.showChanges(in: window)
         Updater.shared.restart = { [weak self] app in self?.restart(app) }
         Updater.shared.mayRestart = { [weak self] in self?.mayRestart() ?? true }
 

@@ -18,14 +18,53 @@ final class Updater: ObservableObject {
     /// Asks first, when what is in the panes can't be kept.
     var mayRestart: (() -> Bool)?
 
-    struct Release: Decodable, Equatable {
+    struct Release: Codable, Equatable {
         var version: String
         var sha256: String?
         var signature: String?
+        /// What is new, one change to a line, signed apart from the download so
+        /// that versions before this one still read the rest.
+        var changes: [String]?
+        /// When it was made, as 2026-12-21. Signed with the changes.
+        var date: String?
+        var changesSignature: String?
 
         /// What is signed. The version is in it, so an old release can't be
         /// passed off as a new one.
         static func message(version: String, sha256: String) -> Data { Data("whir-update\n\(version)\n\(sha256)".utf8) }
+
+        static func changesMessage(version: String, date: String, changes: [String]) -> Data {
+            Data((["whir-changes", version, date] + changes).joined(separator: "\n").utf8)
+        }
+
+        /// What is new, if it is what Whir's maker wrote.
+        var signedChanges: Changes? {
+            guard let changes, !changes.isEmpty, let key = Updater.key,
+                  let signature = changesSignature.flatMap({ Data(base64Encoded: $0) }),
+                  key.isValidSignature(signature, for: Self.changesMessage(version: version, date: date ?? "", changes: changes)) else { return nil }
+            return Changes(version: version, date: date ?? "", lines: changes)
+        }
+    }
+
+    /// What is new in a version, ready to show.
+    struct Changes: Equatable {
+        var version: String
+        var date: String
+        var lines: [String]
+
+        /// A line and the commit it ends with, as "Marks in fish (cf54349)".
+        static func split(_ line: String) -> (text: String, commit: String?) {
+            guard let match = line.firstMatch(of: #/\s*\(([0-9a-f]{7,40})\)$/#) else { return (line, nil) }
+            return (String(line[..<match.range.lowerBound]), String(match.1))
+        }
+
+        var saved: [String: Any] { ["version": version, "date": date, "lines": lines] }
+        init(version: String, date: String, lines: [String]) { (self.version, self.date, self.lines) = (version, date, lines) }
+        init?(saved: [String: Any]?) {
+            guard let version = saved?["version"] as? String, let lines = saved?["lines"] as? [String], !lines.isEmpty else { return nil }
+            self.init(version: version, date: saved?["date"] as? String ?? "", lines: lines)
+        }
+
     }
 
     struct Problem: LocalizedError {
@@ -33,7 +72,7 @@ final class Updater: ObservableObject {
         init(_ words: String) { errorDescription = words }
     }
 
-    private static let key = (Bundle.main.object(forInfoDictionaryKey: "WhirUpdateKey") as? String)
+    fileprivate static let key = (Bundle.main.object(forInfoDictionaryKey: "WhirUpdateKey") as? String)
         .flatMap { Data(base64Encoded: $0) }.flatMap { try? Curve25519.Signing.PublicKey(rawRepresentation: $0) }
 
     /// Whether this copy can be replaced, and by this release.
@@ -66,6 +105,8 @@ final class Updater: ObservableObject {
                 let app = Bundle.main.bundleURL, identifier = Bundle.main.bundleIdentifier
                 try await Task.detached { try Self.replace(app, with: zip, release, identifier: identifier) }.value
                 stage = .idle
+                // For the new version to show once it opens.
+                if let changes = release.signedChanges { UserDefaults.standard.set(changes.saved, forKey: Updates.changesKey) }
                 restart?(app)
             } catch {
                 stage = .idle
