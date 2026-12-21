@@ -63,7 +63,7 @@ final class TerminalSession {
 
     // MARK: - Starting
 
-    func start(_ size: Resize, directory: String? = nil, host: RemoteHost? = nil, far: (session: String, ending: [String])? = nil, shared: Bool = true, variables extra: [String: String] = [:], log: String? = nil) {
+    func start(_ size: Resize, program: String? = nil, directory: String? = nil, host: RemoteHost? = nil, far: (session: String, ending: [String])? = nil, shared: Bool = true, variables extra: [String: String] = [:], log: String? = nil) {
         self.size = size
         let linked = far.flatMap { host?.arguments(session: $0.session, cols: size.cols, rows: size.rows, ending: $0.ending) }
         let remote = linked ?? host?.arguments(terminal: true, shared: shared)
@@ -88,7 +88,7 @@ final class TerminalSession {
             environment["LANG"] = Self.language
         }
 
-        let shell = remote == nil ? Self.shell : RemoteHost.program
+        let shell = remote == nil ? program ?? Shells.preferred : RemoteHost.program
         let home = environment["HOME"] ?? NSHomeDirectory()
         environment["PWD"] = nil
         environment[ResumeReports.variable] = ResumeReports.newToken()
@@ -96,11 +96,10 @@ final class TerminalSession {
         let searchPath = [environment["PATH"], extra["PATH"]].compactMap { $0 }.joined(separator: ":")
         environment.merge(extra) { $1 }
         environment["PATH"] = searchPath
-        let startup = CommandLink.zshFolder(for: shell)
-        if let folder = startup {
-            environment["WHIR_ZDOTDIR"] = environment["ZDOTDIR"]
-            environment["ZDOTDIR"] = folder
-        }
+        let startup = remote == nil ? Shells.startup(for: shell) : (arguments: nil, environment: [:], marks: false)
+        // Whir's zsh startup reads yours from where you keep it.
+        if startup.environment["ZDOTDIR"] != nil { environment["WHIR_ZDOTDIR"] = environment["ZDOTDIR"] }
+        environment.merge(startup.environment) { $1 }
 
         let name = Keeping.newName(), path = Keeping.path(of: name)
         guard let listener = Self.listen(at: path) else { return lost() }
@@ -113,8 +112,8 @@ final class TerminalSession {
         connect(connected, Hello(
             cols: size.cols, rows: size.rows, cellWidth: size.cellWidth, cellHeight: size.cellHeight,
             keeps: Keeping.isOn, screenFormat: Keeping.screenFormat,
-            shell: shell, arguments: remote, isLinked: linked != nil, folders: [directory, home].compactMap { $0 },
-            log: log, marksCommands: startup != nil
+            shell: shell, arguments: remote ?? startup.arguments, isLinked: linked != nil, folders: [directory, home].compactMap { $0 },
+            log: log, marksCommands: startup.marks
         ))
     }
 

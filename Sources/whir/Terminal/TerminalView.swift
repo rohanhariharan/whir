@@ -61,6 +61,10 @@ final class TerminalView: NSView, PaneContent {
     private var reported: [Resume] = []
     /// Where commands are on the screen that is about to come back.
     private var earlierCommands: [CommandMark.Saved] = []
+    private var wasAtPrompt = false
+    private var wasIn: String?
+    /// The shell it runs, when that isn't the one in Settings.
+    let shellPath: String?
     private var lastResume: (resume: Resume, seen: Date)?
     /// How to start the program in here again, if it has said. For a moment
     /// after it ends too: a restart stops programs before it stops Whir.
@@ -80,7 +84,8 @@ final class TerminalView: NSView, PaneContent {
     private var cols = 80
     private var rows = 24
 
-    let padX: CGFloat = 14
+    /// Wide enough for a command mark with 3 points either side of it.
+    let padX: CGFloat = 16
     let padY: CGFloat = 12
 
     private let metalLayer = CAMetalLayer()
@@ -117,7 +122,7 @@ final class TerminalView: NSView, PaneContent {
     private var textObserver: NSObjectProtocol?
     private let scrollThumb = CALayer()
     /// Beside each command on screen: filled if it worked, a red bar if not.
-    private var commandDots: [CALayer] = []
+    private var commandDots: [CommandDot] = []
     private var scrollThumbTimer: Timer?
     private var search: TerminalSearch?
     /// How the search is going: the selected match and how many there are.
@@ -156,8 +161,9 @@ final class TerminalView: NSView, PaneContent {
     /// This terminal took the keyboard.
     var onFocus: (() -> Void)?
 
-    init(directory: String?, resuming shell: String? = nil, host: RemoteHost? = nil, far: String? = nil) {
+    init(directory: String?, resuming shell: String? = nil, host: RemoteHost? = nil, far: String? = nil, shellPath: String? = nil) {
         self.directory = host == nil ? directory : nil
+        self.shellPath = host == nil ? shellPath : nil
         self.host = host
         self.far = far.flatMap { TmuxLink.isName($0) ? $0 : nil } ?? Keeping.newName()
         resumes = shell
@@ -190,6 +196,8 @@ final class TerminalView: NSView, PaneContent {
             guard let self, !state.isFresh else { return }
             self.reported = state.resumes ?? []
             self.earlierCommands = state.commands ?? []
+            self.wasAtPrompt = state.isAtPrompt ?? false
+            self.wasIn = state.folder
             self.records = state.records
             self.exitCode = state.exitCode
             self.commandEnded = state.commandEnded.map(Date.init(timeIntervalSince1970:))
@@ -202,6 +210,8 @@ final class TerminalView: NSView, PaneContent {
         session.onScreen = { [weak self] saved in
             guard let self, let back = GhosttyVT(cols: self.cols, rows: self.rows, saved: saved) else { return false }
             back.restoreCommands(self.earlierCommands)
+            back.isAtPrompt = self.wasAtPrompt
+            if back.folder == nil { back.folder = self.wasIn }
             self.earlierCommands = []
             self.use(back)
             return true
@@ -262,6 +272,7 @@ final class TerminalView: NSView, PaneContent {
 
     /// Draw this terminal from now on.
     private func use(_ terminal: GhosttyVT?) {
+        terminal?.hearOwnSequences()
         search = nil
         ghostty = terminal
         ghostty?.resize(cols: cols, rows: rows, cellWidth: UInt32(cellW * scale), cellHeight: UInt32(cellH * scale))
@@ -453,7 +464,7 @@ final class TerminalView: NSView, PaneContent {
     private func connect() {
         ending = host.flatMap { Preferences.leftBehind[$0.destination] } ?? []
         session.start(
-            gridSize, directory: directory, host: host, far: usesTmux ? (far, ending) : nil, shared: !wasRefused, variables: controlVariables, log: log
+            gridSize, program: shellPath, directory: directory, host: host, far: usesTmux ? (far, ending) : nil, shared: !wasRefused, variables: controlVariables, log: log
         )
         waitForPrompt()
     }
@@ -665,19 +676,18 @@ final class TerminalView: NSView, PaneContent {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         while commandDots.count < marks.count {
-            let dot = CALayer()
+            let dot = CommandDot()
             layer?.addSublayer(dot)
             commandDots.append(dot)
         }
-        let theme = Theme.current
+        let scale = window?.backingScaleFactor ?? 2
+        let size = min(10, (cellH * 0.62).rounded())
         for (index, dot) in commandDots.enumerated() {
             dot.isHidden = index >= marks.count
             guard let mark = marks[safe: index] else { continue }
             let middle = padY + (CGFloat(mark.row) + 0.5) * cellH
-            let size = mark.failed ? CGSize(width: 3, height: cellH * 0.72) : CGSize(width: 4, height: 4)
-            dot.frame = CGRect(x: 6 - size.width / 2, y: middle - size.height / 2, width: size.width, height: size.height)
-            dot.cornerRadius = size.width / 2
-            dot.backgroundColor = (mark.failed ? theme.failed : theme.tertiary.withAlphaComponent(0.6)).cgColor
+            dot.frame = CGRect(x: (padX - size) / 2, y: middle - size / 2, width: size, height: size)
+            dot.show(mark.state, scale: scale)
         }
     }
 
@@ -705,6 +715,8 @@ final class TerminalView: NSView, PaneContent {
 
     var keyboardTarget: NSView { self }
     var workingDirectory: String? { session.workingDirectory() ?? directory }
+    /// The folder a shell on another computer is in, over there, if it said.
+    var farFolder: String? { host == nil ? nil : ghostty?.folder }
     /// A running program is its name; an idle shell is the folder it sits in.
     var title: String {
         let folder = ((workingDirectory ?? "") as NSString).abbreviatingWithTildeInPath
@@ -781,5 +793,63 @@ final class TerminalView: NSView, PaneContent {
             + "visible=\(snapshot.cursorVisible)\n"
             + "row0=[\(sample)]\n"
             + "\(ghostty.debugStats)\n"
+    }
+}
+
+/// A command's mark in the left margin: a check in a blue circle once it
+/// worked, a cross in a red one once it failed, a grey ring until then.
+private final class CommandDot: CAShapeLayer {
+    private let glyph = CAShapeLayer()
+    private var shown: (GhosttyVT.MarkState, CGSize, NSColor, NSColor)?
+
+    override init() {
+        super.init()
+        addSublayer(glyph)
+        glyph.fillColor = nil
+        glyph.lineCap = .round
+        glyph.lineJoin = .round
+    }
+
+    override init(layer: Any) { super.init(layer: layer) }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ state: GhosttyVT.MarkState, scale: CGFloat) {
+        let theme = Theme.current
+        let colour: NSColor = switch state {
+        case .waiting: theme.tertiary.withAlphaComponent(0.75)
+        case .worked: theme.worked
+        case .failed: theme.failed
+        }
+        guard shown.map({ $0.0 != state || $0.1 != bounds.size || $0.2 != colour || $0.3 != theme.pane }) ?? true else { return }
+        shown = (state, bounds.size, colour, theme.pane)
+        contentsScale = scale
+        glyph.contentsScale = scale
+        let side = bounds.width
+        glyph.frame = bounds
+        glyph.strokeColor = theme.pane.cgColor
+        glyph.lineWidth = max(1.2, side * 0.14)
+        let line = max(1, side * 0.12)
+        switch state {
+        case .waiting:
+            path = CGPath(ellipseIn: bounds.insetBy(dx: line / 2, dy: line / 2), transform: nil)
+            (fillColor, strokeColor, lineWidth) = (nil, colour.cgColor, line)
+            glyph.path = nil
+        case .worked, .failed:
+            path = CGPath(ellipseIn: bounds, transform: nil)
+            (fillColor, strokeColor) = (colour.cgColor, nil)
+            let mark = CGMutablePath()
+            if state == .worked {
+                mark.move(to: CGPoint(x: side * 0.29, y: side * 0.52))
+                mark.addLine(to: CGPoint(x: side * 0.44, y: side * 0.67))
+                mark.addLine(to: CGPoint(x: side * 0.72, y: side * 0.36))
+            } else {
+                let near = side * 0.34, far = side * 0.66
+                mark.move(to: CGPoint(x: near, y: near))
+                mark.addLine(to: CGPoint(x: far, y: far))
+                mark.move(to: CGPoint(x: far, y: near))
+                mark.addLine(to: CGPoint(x: near, y: far))
+            }
+            glyph.path = mark
+        }
     }
 }

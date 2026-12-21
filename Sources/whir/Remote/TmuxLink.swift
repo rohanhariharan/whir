@@ -65,10 +65,13 @@ final class TmuxLink {
         guard isName(session), ending.allSatisfy(isName) else { return nil }
         func say(_ word: String) -> String { #"printf "%b" "\033]7777;whir-far=\#(word)\007""# }
         // Told that it is in tmux, a program would wrap what it says to the
-        // terminal, and a tmux of your own would refuse to start.
-        let shell = #"exec env -u TMUX -u TMUX_PANE TERM=xterm-256color COLORTERM=truecolor \$SHELL -l"#
+        // terminal, and a tmux of your own would refuse to start. The shell is
+        // started with the files that mark each command, if they could be
+        // written over there.
+        let shell = #"exec env -u TMUX -u TMUX_PANE TERM=xterm-256color COLORTERM=truecolor ${whir_start:-\$SHELL -l}"#
         let script = """
         PATH=$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin
+        \(RemoteStartup.lines)\
         case "$(tmux -V 2>/dev/null)" in
         "tmux "[3-9]*|"tmux "[1-9][0-9]*|"tmux next-"*)
         \(ending.map { "tmux -L whir kill-session -t =whir-\($0) 2>/dev/null\n" }.joined())\
@@ -78,6 +81,7 @@ final class TmuxLink {
         new-session -A -D -s whir-\(session) -x \(cols) -y \(rows) ;;
         esac
         \(say("shell"))
+        if [ -n "$whir_start" ]; then exec $whir_start; fi
         exec "$SHELL" -l
         """
         return "exec sh -c '\(script)'"

@@ -82,6 +82,12 @@ enum Preferences {
         set { defaults.set(newValue, forKey: reopensAgentsKey) }
     }
 
+    /// The shell new terminals run, by path. Nil for your login shell.
+    static var shell: String? {
+        get { defaults.string(forKey: "whir.shell") }
+        set { defaults.set(newValue, forKey: "whir.shell") }
+    }
+
     /// Shells on other computers run in tmux, where there is one.
     static var keepsRemote: Bool {
         get { defaults.object(forKey: "whir.keepsRemote") as? Bool ?? true }

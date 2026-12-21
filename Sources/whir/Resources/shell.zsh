@@ -1,6 +1,6 @@
 # zsh reads this in a Whir pane where it would have read your .zshenv, so it
 # starts by reading that. All it adds is a note to Whir of where each command's
-# output starts and stops, and of how the command ended.
+# output starts and stops, how the command ended, and which folder you are in.
 if (( ${+WHIR_ZDOTDIR} )); then
   export ZDOTDIR=$WHIR_ZDOTDIR
   unset WHIR_ZDOTDIR
@@ -27,9 +27,14 @@ if [[ -o interactive ]]; then
   }
   _whir_precmd() {
     local code=$?
-    (( ${_whir_ran:-0} )) || return 0
-    _whir_ran=0
-    printf '\e]133;D;%d\a' $code
+    if (( ${_whir_ran:-0} )); then
+      _whir_ran=0
+      printf '\e]133;D;%d\a' $code
+    fi
+    # Where you are, and back at a prompt, waiting for the next command.
+    emulate -L zsh -o extended_glob -o no_multibyte
+    local match mbegin mend MATCH MBEGIN MEND
+    printf '\e]7;file://%s%s\a\e]7777;whir-prompt\a' "$HOST" "${PWD//(#m)[^a-zA-Z0-9\/_.~-]/%${(l:2::0:)$(( [##16]#MATCH ))}}"
   }
   typeset -ga preexec_functions precmd_functions
   preexec_functions+=(_whir_preexec)

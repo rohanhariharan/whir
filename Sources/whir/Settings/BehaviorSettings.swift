@@ -7,6 +7,7 @@ struct BehaviorSettings: View {
     @State private var problem: String?
     @State private var quitting = Preferences.quitting
     @State private var opener = Preferences.fileOpener
+    @State private var shell = Preferences.shell ?? ""
     @State private var reopens = Preferences.reopensAgents
     @State private var keepsRemote = Preferences.keepsRemote
     @State private var asksBeforeClosing = Preferences.asksBeforeClosing
@@ -52,6 +53,16 @@ struct BehaviorSettings: View {
                 }
             }
             Section {
+                Picker(selection: $shell) {
+                    Text("Your login shell, \(Shells.name(of: TerminalSession.shell))").tag("")
+                    ForEach(ShellsMenu.choices, id: \.path) { Text($0.title).tag($0.path) }
+                } label: {
+                    SettingLabel(
+                        title: "Shell",
+                        detail: "New terminals run this. Right-click + for another. zsh, bash and fish mark each command with how it ended."
+                    )
+                }
+                .onChange(of: shell) { _, value in Preferences.shell = value.isEmpty ? nil : value }
                 Picker(selection: $opener) {
                     Text("Whir’s viewer").tag(Preferences.FileOpener.viewer)
                     Text("nano").tag(Preferences.FileOpener.nano)

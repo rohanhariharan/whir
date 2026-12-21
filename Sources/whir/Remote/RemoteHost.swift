@@ -135,6 +135,14 @@ struct RemoteHost: Equatable {
         return connection(shared: shared && user != "git") + way + target + (line.isEmpty ? [] : [line])
     }
 
+    /// What to give ssh to run `command` there out of sight, on the connection
+    /// the computer's panes share. It never asks you anything.
+    func arguments(asking command: [String]) -> [String]? {
+        guard isSafe, user != "git", !command.isEmpty else { return nil }
+        let line = command.map(TerminalView.quoted).joined(separator: " ")
+        return connection() + ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"] + target + [line]
+    }
+
     /// The same for a shell in tmux, if the computer has that. Nil for one that
     /// only answers git, too.
     func arguments(session: String, cols: Int, rows: Int, ending: [String]) -> [String]? {
@@ -153,6 +161,19 @@ struct RemoteHost: Equatable {
         // A colon is what separates the two.
         guard isSafe, ![remote, local].contains(where: { $0.contains(":") || !$0.hasPrefix("/") }) else { return nil }
         return connection() + ["-N", "-T", "-o", "ExitOnForwardFailure=yes", "-o", "StreamLocalBindMask=0177", "-L", "\(local):\(remote)"] + target
+    }
+
+    /// Bring a port over there to one here, on both kinds of loopback address,
+    /// as `localhost` means either.
+    func arguments(forwarding remote: Int, to local: Int) -> [String]? {
+        guard isSafe, user != "git", (1...65535).contains(remote), (1...65535).contains(local) else { return nil }
+        return connection() + ["-N", "-T", "-o", "ExitOnForwardFailure=yes", "-L", "localhost:\(local):localhost:\(remote)"] + target
+    }
+
+    /// Ask the shared connection to stop doing that.
+    func arguments(cancelling remote: Int, to local: Int) -> [String]? {
+        guard isSafe else { return nil }
+        return connection() + ["-O", "cancel", "-L", "localhost:\(local):localhost:\(remote)"] + target
     }
 
     struct Machine: Equatable {

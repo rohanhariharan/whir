@@ -14,6 +14,8 @@ final class ProjectView: NSView, PaneContent {
     /// Whether a folder is in this project, as far as we know yet.
     func contains(_ other: String) -> Bool {
         guard let root = repository?.root else { return other == folder }
+        // Over there, by name only.
+        if host != nil { return other == root || other.hasPrefix(root + "/") }
         let top = URL(fileURLWithPath: root).resolvingSymlinksInPath().path
         var at = URL(fileURLWithPath: other).resolvingSymlinksInPath()
         // The nearest one counts: a project can have another inside it.
@@ -52,6 +54,8 @@ final class ProjectView: NSView, PaneContent {
     private static var comments: [String: [[String: Any]]] = [:]
 
     let folder: String
+    /// The computer the project is on, if it isn't this Mac.
+    let host: RemoteHost?
     private(set) var repository: Repository?
     /// What changes are counted from. Nil is the last commit.
     private(set) var base: String?
@@ -75,8 +79,9 @@ final class ProjectView: NSView, PaneContent {
     private var needle = ""
     private(set) var isSettled = false
 
-    init(folder: String, base: String? = nil) {
+    init(folder: String, base: String? = nil, host: RemoteHost? = nil) {
         self.folder = folder
+        self.host = host
         self.base = base
         super.init(frame: .zero)
         wantsLayer = true
@@ -98,7 +103,10 @@ final class ProjectView: NSView, PaneContent {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    deinit { signIn?.invalidate() }
+    deinit {
+        signIn?.invalidate()
+        poll?.invalidate()
+    }
 
     // MARK: - Loading
 
@@ -125,7 +133,7 @@ final class ProjectView: NSView, PaneContent {
             let page: Page
             do {
                 if self.repository == nil {
-                    let found = try await Repository.find(in: self.folder)
+                    let found = try await Repository.find(in: self.folder, on: self.host)
                     self.repository = found
                     self.watch(found)
                 }
@@ -160,6 +168,8 @@ final class ProjectView: NSView, PaneContent {
         case .tab(.branches): return Page(name: "branches", data: try await repository.branches())
         case let .branch(name): return Page(name: "history", data: try await repository.history(of: name, count: commitCount))
         case let .commit(id): return Page(name: "commit", data: try await repository.show(commit: id))
+        case .tab(.pulls) where host != nil, .pull where host != nil:
+            return .message(nil, "Pull requests show for projects on this Mac.")
         case .tab(.pulls): return await github { Page(name: "pulls", data: try await GitHub.pulls(in: repository.root)) }
         case let .pull(number): return await github { Page(name: "pull", data: try await GitHub.pull(number, in: repository.root)) }
         }
@@ -202,8 +212,21 @@ final class ProjectView: NSView, PaneContent {
 
     // MARK: - Keeping up
 
+    private var poll: Timer?
+
     private func watch(_ repository: Repository) {
-        watcher = FolderWatcher(repository.watched) { [weak self] in self?.filesChanged() }
+        guard repository.host != nil else {
+            watcher = FolderWatcher(repository.watched) { [weak self] in self?.filesChanged() }
+            return
+        }
+        // Files over there can't be watched from here, so they are looked at
+        // again every few seconds, and only while the pane is on screen.
+        poll = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.isHiddenOrHasHiddenAncestor, self.window != nil, self.work == nil || self.isSettled else { return }
+                self.filesChanged()
+            }
+        }
     }
 
     private func filesChanged() {
@@ -277,6 +300,11 @@ final class ProjectView: NSView, PaneContent {
         case "expand": page.run("project.expand(path)", ["path": value])
         case "commit": go(to: .commit(value))
         case "pull": if let number = Int(value) { go(to: .pull(number)) }
+        case "file" where host != nil:
+            guard let repository else { return }
+            Task { @MainActor [weak self] in
+                do { self?.onOpenFile?(try await Self.copy(value, of: repository)) } catch { NSSound.beep() }
+            }
         case "file":
             guard let root = repository?.root else { return }
             let file = URL(fileURLWithPath: root).appendingPathComponent(value).standardizedFileURL
@@ -290,6 +318,17 @@ final class ProjectView: NSView, PaneContent {
         case "retry": shown = nil; refresh()
         default: break
         }
+    }
+
+    /// A file over there, read into a copy here that is only for looking at.
+    private static func copy(_ path: String, of repository: Repository) async throws -> URL {
+        let data = try await repository.text(of: path)
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let place = caches.appendingPathComponent("whir/far/\(repository.host?.name ?? "here")\(repository.root)/\(path)").standardizedFileURL
+        guard place.path.hasPrefix(caches.path + "/whir/far/") else { throw CommandError("not a path in the project") }
+        try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: place)
+        return place
     }
 
     // MARK: - Comments

@@ -38,7 +38,7 @@ extension Layout.Node {
         var node = self
         if let pane {
             var fresh = Layout.Pane(kind: pane.kind, id: "")
-            (fresh.folder, fresh.host, fresh.address, fresh.base) = (pane.folder, pane.host, pane.address, pane.base)
+            (fresh.folder, fresh.host, fresh.address, fresh.base, fresh.shellPath) = (pane.folder, pane.host, pane.address, pane.base, pane.shellPath)
             fresh.command = commands[pane.id].flatMap { $0.isEmpty ? nil : $0 }
             node.pane = fresh
         }

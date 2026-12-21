@@ -118,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         control.stop()
+        PortTunnels.closeAll()
         TerminalSession.waitForEndings()
     }
 
@@ -275,6 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func findEverywhere(_ sender: Any?) { tabs.toggleSearch() }
     @objc private func saveLayout(_ sender: Any?) { tabs.saveSessionAsLayout() }
     private lazy var layoutsMenu = LayoutsMenu { [weak self] in self?.tabs }
+    private lazy var shellsMenu = ShellsMenu { [weak self] in self?.tabs }
     @objc private func findOlder(_ sender: Any?) { tabs.front?.focused?.findNext(older: true) }
     @objc private func findNewer(_ sender: Any?) { tabs.front?.focused?.findNext(older: false) }
     @objc private func showSettings(_ sender: Any?) { SettingsWindow.shared.show() }
@@ -454,6 +456,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let fileMenu = NSMenu(title: "File")
         add(fileMenu, "Command Palette", #selector(showPalette(_:)), "k")
         add(fileMenu, "New Session", #selector(newTab(_:)), "t")
+        fileMenu.addItem(withTitle: "New Session With", action: nil, keyEquivalent: "").submenu = shellsMenu.menu
         add(fileMenu, "Connect to Computer…", #selector(connectToComputer(_:)), "k", [.command, .shift])
         add(fileMenu, "New Workspace", #selector(newWorkspace(_:)), "n", [.command, .shift])
         add(fileMenu, "New Agent in a Worktree…", #selector(newWorktree(_:)), "n", [.command, .option])

@@ -37,6 +37,32 @@ final class GhosttyVT {
     var onCommandStart: (() -> Void)?
     /// Where each command is, oldest first: see GhosttyVT+Commands.
     var commands: [CommandMark] = []
+    /// Whir's zsh says when it shows a prompt; true until the next command starts.
+    var isAtPrompt = false
+
+    /// The folder the shell last said it was in (OSC 7), as a path. Whir's own
+    /// startup files say so at each prompt; it is how a pane on another
+    /// computer knows where it is.
+    var folder: String? {
+        get {
+            var said = GhosttyString()
+            guard ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_PWD, &said) == GHOSTTY_SUCCESS,
+                  let start = said.ptr, said.len > 0 else { return nil }
+            let text = String(decoding: UnsafeBufferPointer(start: start, count: min(said.len, 4096)), as: UTF8.self)
+            // file://computer/path, or a bare path.
+            guard text.hasPrefix("file://") else { return text.hasPrefix("/") ? text : nil }
+            let rest = text.dropFirst(7)
+            guard let slash = rest.firstIndex(of: "/") else { return nil }
+            return String(rest[slash...]).removingPercentEncoding
+        }
+        set {
+            let bytes = Array((newValue ?? "").utf8)
+            bytes.withUnsafeBufferPointer { buffer in
+                var string = GhosttyString(ptr: buffer.baseAddress, len: buffer.count)
+                _ = ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_PWD, &string)
+            }
+        }
+    }
     /// The shell finished a command, and perhaps said with what exit code.
     var onCommandEnd: ((Int32?) -> Void)?
 
@@ -55,10 +81,12 @@ final class GhosttyVT {
     var onNotification: ((_ title: String, _ body: String) -> Void)?
 
     /// A program said how to start it again (OSC 7577). Only once asked for with
-    /// `hearResumeReports`.
+    /// `hearOwnSequences`.
     var onResumeReport: ((String) -> Void)?
 
-    func hearResumeReports() {
+    /// Listen for sequences only Whir uses: OSC 7577, and the note Whir's zsh
+    /// leaves at each prompt.
+    func hearOwnSequences() {
         var limit = 16 * 1024
         ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_UNKNOWN_MAX_BYTES, &limit)
         ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_UNKNOWN_SEQUENCE, unsafeBitCast(ghosttyUnknownCallback, to: UnsafeRawPointer.self))
@@ -664,8 +692,10 @@ private let ghosttyUnknownCallback: @convention(c) (
     guard let userdata, let sequence = sequence?.pointee, sequence.tag == GHOSTTY_TERMINAL_UNKNOWN_SEQUENCE_OSC,
           !sequence.value.osc.truncated else { return }
     let text = String(decoding: bytes(of: sequence.value.osc.content), as: UTF8.self)
+    let object = Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue()
+    if text == "7777;whir-prompt" { object.isAtPrompt = true; return }
     guard text.hasPrefix("7577;") else { return }
-    Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue().onResumeReport?(String(text.dropFirst(5)))
+    object.onResumeReport?(String(text.dropFirst(5)))
 }
 
 private let ghosttyPromptCallback: @convention(c) (
@@ -674,7 +704,10 @@ private let ghosttyPromptCallback: @convention(c) (
     guard let userdata, let event = event?.pointee else { return }
     let object = Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue()
     switch event.kind {
-    case GHOSTTY_SEMANTIC_PROMPT_PROMPT_START: object.onPrompt?()
+    case GHOSTTY_SEMANTIC_PROMPT_PROMPT_START:
+        // Shells that mark prompts themselves, like fish 4, need no note from Whir.
+        object.isAtPrompt = true
+        object.onPrompt?()
     case GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START:
         let line = event.command.len == 0 ? nil : String(decoding: bytes(of: event.command), as: UTF8.self)
         object.commandStarted(line)

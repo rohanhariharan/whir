@@ -190,7 +190,8 @@ final class Session: NSView {
         }
         panel.project?.onOpenFile = { [weak self, weak panel] file in
             guard let self, let panel else { return }
-            self.open(file: file, beside: panel)
+            // A copy of a file from another computer is only for reading.
+            if panel.project?.host != nil { self.show(file: file, beside: panel) } else { self.open(file: file, beside: panel) }
         }
         panel.project?.onSend = { [weak self] text, pane in
             // Nil is good news, so it can't stand for nobody being there too.
@@ -216,8 +217,15 @@ final class Session: NSView {
     @discardableResult
     func open(_ url: URL, beside target: PanelView, focus: Bool = true) -> PanelView? {
         let directory = target.content.workingDirectory
-        let content: PaneContent = ReaderView.reads(url)
-            ? ReaderView(file: url, directory: directory) : BrowserView(url: url, directory: directory)
+        // A local address printed on another computer means that computer.
+        let content: PaneContent
+        if let host = target.terminal?.host, PortTunnels.isLocal(url) {
+            let browser = BrowserView(url: nil, directory: directory)
+            browser.load(url, on: host)
+            content = browser
+        } else {
+            content = ReaderView.reads(url) ? ReaderView(file: url, directory: directory) : BrowserView(url: url, directory: directory)
+        }
         let room = room(beside: target)
         return split(room.panel, axis: room.axis, content: content, focus: focus)
     }
@@ -253,14 +261,16 @@ final class Session: NSView {
     func openProject(
         beside target: PanelView, axis: SplitNodeView.Axis? = nil, changesSince base: String?? = nil, focus takesFocus: Bool = true
     ) -> PanelView? {
-        let folder = target.content.workingDirectory ?? NSHomeDirectory()
-        if let open = allPanels().first(where: { $0.project?.contains(folder) == true }) {
+        // A pane on another computer means the project it is in, over there.
+        let host = target.terminal?.host
+        let folder = host != nil ? target.terminal?.farFolder ?? "" : target.content.workingDirectory ?? NSHomeDirectory()
+        if let open = allPanels().first(where: { $0.project?.host == host && $0.project?.contains(folder) == true }) {
             if let base { open.project!.compare(with: base) }
             if takesFocus { focus(open) }
             return open
         }
         let room = axis.map { (target, $0) } ?? room(beside: target)
-        return split(room.0, axis: room.1, content: ProjectView(folder: folder, base: base ?? nil), focus: takesFocus)
+        return split(room.0, axis: room.1, content: ProjectView(folder: folder, base: base ?? nil, host: host), focus: takesFocus)
     }
 
     /// The most urgent thing happening in any panel.
@@ -349,7 +359,7 @@ final class Session: NSView {
         focus takesFocus: Bool = true, inFront: Bool = false, share: CGFloat = 0.5
     ) -> PanelView? {
         guard let target = target ?? focused else { return nil }
-        let fresh = panel ?? PanelView(content ?? TerminalView(directory: target.content.workingDirectory, host: target.terminal?.host))
+        let fresh = panel ?? PanelView(content ?? TerminalView(directory: target.content.workingDirectory, host: target.terminal?.host, shellPath: target.terminal?.shellPath))
         zoomed = nil
         adopt(fresh)
 

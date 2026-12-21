@@ -101,6 +101,8 @@ final class ChromeButton: NSView {
     static let size: CGFloat = 26
 
     var onClick: (() -> Void)?
+    /// Shown on a right-click or Control-click.
+    var contextMenu: (() -> NSMenu?)?
     private let symbol: String
     private let label: String
     /// Something behind this button needs attention.
@@ -168,7 +170,15 @@ final class ChromeButton: NSView {
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
-    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control), let menu = contextMenu?() {
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+            return
+        }
+        pressed = true
+    }
     override func mouseUp(with event: NSEvent) {
         pressed = false
         if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }

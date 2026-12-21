@@ -22,6 +22,8 @@ final class Workspace {
 
 /// The window: a rail on the left, the active session's panes on the right.
 final class TabHost: NSView {
+    /// Shells to open a session with, from the + button.
+    private lazy var shellsMenu = ShellsMenu { [weak self] in self }
     let content = NSView()
     private let sidebar = SidebarView()
     /// In place of the panes while there are none.
@@ -80,6 +82,7 @@ final class TabHost: NSView {
         }
         sidebar.onSelectPane = { [weak self] id in self?.revealAgent(id) }
         sidebar.onNewSession = { [weak self] in self?.addSession() }
+        sidebar.newSessionMenu = { [weak self] in self?.shellsMenu.menu }
         sidebar.onNewWorkspace = { [weak self] in self?.addWorkspace() }
         sidebar.onRename = { [weak self] index, name in
             guard let self, self.workspaces.indices.contains(index) else { return }
@@ -193,11 +196,12 @@ final class TabHost: NSView {
     // MARK: - Sessions
 
     /// A new session starts where you are. A new workspace starts at home.
+    /// `shell` is a path; without one it runs the shell chosen in Settings.
     @discardableResult
-    func addSession() -> Session? {
+    func addSession(shell: String? = nil) -> Session? {
         guard workspaces.indices.contains(activeWorkspace) else { return nil }
         return addSession(
-            TerminalView(directory: current?.focused?.content.workingDirectory), to: activeWorkspace, show: true
+            TerminalView(directory: current?.focused?.content.workingDirectory, shellPath: shell), to: activeWorkspace, show: true
         )
     }
 
@@ -357,8 +361,11 @@ final class TabHost: NSView {
 
     func openProject() {
         guard let session = front, let panel = session.focused else { return }
-        // Its files are on another computer.
-        guard panel.terminal?.host == nil else { return NSSound.beep() }
+        // Its files are on another computer, and are read from there.
+        guard panel.terminal?.host == nil else {
+            session.openProject(beside: panel)
+            return
+        }
         let folder = panel.content.workingDirectory ?? ""
         // In a worktree, everything the agent there has done; one that is open
         // already stays as it was left.
@@ -549,7 +556,7 @@ final class TabHost: NSView {
             for session in workspace.sessions {
                 for panel in session.allPanels() where panel !== here {
                     let terminal = panel.terminal
-                    let program = terminal.map { $0.editor?.program ?? $0.program ?? "zsh" } ?? panel.heading.program
+                    let program = terminal.map { $0.editor?.program ?? $0.program ?? $0.session.shellName } ?? panel.heading.program
                     let folder = panel.content.workingDirectory.map { (($0 as NSString).abbreviatingWithTildeInPath as NSString).lastPathComponent } ?? ""
                     let title = panel.content.title.isEmpty ? folder : panel.content.title
                     items.append(PaletteItem(
@@ -570,12 +577,15 @@ final class TabHost: NSView {
         for host in RemoteHost.known() {
             items.append(PaletteItem(title: "Connect to \(host.name)", detail: host.place, symbol: "network") { [weak self] in self?.connect(to: RemoteHost(name: host.name)) })
         }
+        for choice in ShellsMenu.choices {
+            items.append(PaletteItem(title: "New Session with \(choice.title)", symbol: "terminal") { [weak self] in self?.addSession(shell: choice.path) })
+        }
         for layout in SavedLayout.all {
             items.append(PaletteItem(title: "Open Layout: \(layout.name)", symbol: "rectangle.split.2x1") { [weak self] in self?.open(layout) })
         }
         func walk(_ menu: NSMenu, _ path: String) {
             for item in menu.items where !item.isSeparatorItem && !item.isHidden {
-                if item.submenu?.delegate is LayoutsMenu { continue }
+                if item.submenu?.delegate is LayoutsMenu || item.submenu?.delegate is ShellsMenu { continue }
                 if let sub = item.submenu { walk(sub, menu === NSApp.mainMenu ? sub.title : path); continue }
                 guard let action = item.action, action != #selector(AppDelegate.showPalette(_:)), action != #selector(AppDelegate.goToSession(_:)) else { continue }
                 if let validator = item.target as? NSMenuItemValidation, !validator.validateMenuItem(item) { continue }
@@ -1017,7 +1027,8 @@ final class TabHost: NSView {
         let folder = panel.terminal?.session.workingDirectory().map { (($0 as NSString).abbreviatingWithTildeInPath as NSString).lastPathComponent }
         return PaneInfo(
             id: panel.id, title: panel.content.title, detail: program == nil ? "" : folder ?? "",
-            program: program, activity: panel.terminal?.activity
+            program: program ?? panel.terminal.flatMap { $0.host == nil ? $0.session.shellName : nil },
+            activity: panel.terminal?.activity
         )
     }
 

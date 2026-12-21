@@ -151,6 +151,8 @@ extension CommandRunner {
         let side: SplitNodeView.Axis? = arguments.flag("--down") ? .vertical : arguments.flag("--right") ? .horizontal : nil
         let address = try arguments.next().map { try url($0, call) }
         try arguments.finish()
+        // Beside a pane on another computer, a local address means that computer.
+        let host = target.panel.terminal?.host
 
         let browser = BrowserView(url: nil, directory: target.panel.content.workingDirectory)
         let axis = side ?? findRoom(&target)
@@ -160,8 +162,9 @@ extension CommandRunner {
         if focus { tabs.reveal(fresh, in: target.session) }
         guard let address else { return Reply(text: fresh.id, json: ["pane": fresh.id]) }
 
-        let asked = try await browser.drive(accepting: false) { browser.load(address) }
         do {
+            let reached = host != nil && PortTunnels.isLocal(address) ? try await PortTunnels.url(address, on: host!) : address
+            let asked = try await browser.drive(accepting: false) { browser.load(reached) }
             var reply = try await report(fresh.id, browser, asked: asked, accepted: false, snapshot: wantsSnapshot)
             reply.text = fresh.id + "\n" + reply.text
             return reply

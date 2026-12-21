@@ -88,6 +88,8 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     var onSelectSession: ((Int, Int) -> Void)?
     var onSelectPane: ((String) -> Void)?
     var onNewSession: (() -> Void)?
+    /// What a right-click on + offers: other shells.
+    var newSessionMenu: (() -> NSMenu?)?
     var onOpenProject: (() -> Void)?
     var onNewWorkspace: (() -> Void)?
     var onOpenTask: ((String) -> Void)?
@@ -182,6 +184,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         super.init(frame: frame)
         wantsLayer = true
         newSession.onClick = { [weak self] in self?.onNewSession?() }
+        newSession.contextMenu = { [weak self] in self?.newSessionMenu?() }
         newWorkspace.onClick = { [weak self] in self?.onNewWorkspace?() }
         openProject.onClick = { [weak self] in self?.onOpenProject?() }
         addSubview(openProject)

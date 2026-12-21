@@ -97,6 +97,25 @@ final class BrowserView: NSView, PaneContent {
         }
     }
 
+    /// A page printed on another computer, and that computer: it is reached
+    /// through a tunnel, which is made again if a reload finds it gone.
+    private var far: (url: URL, host: RemoteHost)?
+
+    /// Load an address as it was meant on `host`.
+    func load(_ url: URL, on host: RemoteHost?) {
+        guard let host, PortTunnels.isLocal(url) else { return load(url) }
+        far = (url, host)
+        requested = url
+        Task { @MainActor [weak self] in
+            do {
+                let here = try await PortTunnels.url(url, on: host)
+                self?.load(here)
+            } catch {
+                self?.show(failure: (error as? CommandError)?.message ?? error.localizedDescription)
+            }
+        }
+    }
+
     /// Turn what someone typed into an address, the way a browser does: a full
     /// address, a path, a local server, a bare domain, or else a search.
     static func url(from text: String, directory: String?, searching: Bool) -> URL? {
@@ -128,7 +147,9 @@ final class BrowserView: NSView, PaneContent {
     @objc func goForward(_ sender: Any?) { web.goForward() }
     @objc func reload(_ sender: Any?) {
         // After a failure there is no page to reload, only an address to retry.
-        if failure != nil, let requested {
+        if failure != nil, let far, web.url == nil || PortTunnels.isLocal(web.url!) {
+            load(far.url, on: far.host)
+        } else if failure != nil, let requested {
             load(requested)
         } else {
             web.reload()

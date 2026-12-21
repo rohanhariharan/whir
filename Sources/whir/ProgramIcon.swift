@@ -8,6 +8,9 @@ enum ProgramIcon {
     private static var cache: [String: NSImage] = [:]
 
     static func image(for program: String?, size: CGFloat, color: NSColor) -> NSImage? {
+        // Your own shell looks as it always has; only the others stand out.
+        var program = program
+        if let shell = program, isShell(shell), shell.lowercased() == Shells.name(of: Shells.preferred).lowercased() { program = nil }
         // The tint is part of the key: the same symbol is drawn selected,
         // unselected and in both appearances.
         let rgb = color.usingColorSpace(.sRGB) ?? color
@@ -30,7 +33,7 @@ enum ProgramIcon {
         if program == "browser" { return symbolImage("globe", size: size, color: color) }
         if let custom = userIcon(for: program) { return custom }
 
-        if isShell(program) { return terminal(size: size, color: color) }
+        if isShell(program) { return shellLogo(program) ?? terminal(size: size, color: color) }
 
         if let app = application(matching: program) {
             return NSWorkspace.shared.icon(forFile: app.path)
@@ -135,8 +138,18 @@ enum ProgramIcon {
     }
 
     private static func isShell(_ program: String) -> Bool {
-        ["zsh", "bash", "fish", "sh", "dash", "nu", "ksh", "tcsh"]
+        ["zsh", "bash", "fish", "sh", "dash", "nu", "ksh", "tcsh", "csh", "pwsh", "elvish", "xonsh"]
             .contains(program.lowercased())
+    }
+
+    /// A shell that isn't yours wears its own logo, where Whir has one. They
+    /// come from each project; NOTICES.md says where and under what licence.
+    private static func shellLogo(_ shell: String) -> NSImage? {
+        let name = shell.lowercased()
+        if let known = logos["shell \(name)"] { return known }
+        guard let url = Bundle.module.url(forResource: "shell-\(name)", withExtension: "png") else { return nil }
+        logos["shell \(name)"] = NSImage(contentsOf: url)
+        return logos["shell \(name)"]
     }
 
     private static func symbol(for program: String) -> String? {

@@ -1,19 +1,43 @@
 import Foundation
 
+/// git on this Mac, or on another computer through ssh.
+struct Git {
+    let host: RemoteHost?
+    private let tool: Tool
+
+    static var here: Git? { Tool.git.map { Git(host: nil, tool: $0) } }
+    static func on(_ host: RemoteHost) -> Git { Git(host: host, tool: Tool(url: URL(fileURLWithPath: RemoteHost.program))) }
+
+    func run(_ arguments: [String], in folder: String, limit: Int = 12 << 20) async -> Tool.Output {
+        guard host != nil else { return await tool.run(arguments, in: folder, limit: limit) }
+        // What Tool says to git here, said over there.
+        let settings = ["GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "NO_COLOR=1"]
+        return await shell(["env"] + settings + ["git", "-C", folder] + arguments, limit: limit)
+    }
+
+    /// Any command over there.
+    func shell(_ command: [String], limit: Int = 12 << 20) async -> Tool.Output {
+        guard let arguments = host?.arguments(asking: command) else { return Tool.Output(error: "Whir can't ask that computer") }
+        return await tool.run(arguments, in: NSHomeDirectory(), limit: limit)
+    }
+}
+
 /// A git project, only ever looked at. Everything comes back ready for the page
-/// to draw: see Resources/project.js.
+/// to draw: see Resources/project.js. It can be on another computer.
 struct Repository {
     let root: String
     /// Where to watch. The records of a linked worktree are kept elsewhere.
     let watched: [String]
     /// Where git keeps its records for this checkout.
     private let records: String
-    private let git: Tool
+    private let git: Git
+    var host: RemoteHost? { git.host }
 
-    static func find(in folder: String) async throws -> Repository {
-        guard let git = Tool.git else {
+    static func find(in folder: String, on host: RemoteHost? = nil) async throws -> Repository {
+        guard let git = host.map(Git.on) ?? Git.here else {
             throw CommandError("git isn't installed. Run `xcode-select --install` to get it.")
         }
+        guard !folder.isEmpty else { throw CommandError("Whir doesn't know which folder that pane is in yet. Run a command there, then try again.") }
         let found = await git.run(["rev-parse", "--show-toplevel"], in: folder)
         guard found.status == 0, !found.text.isEmpty else {
             throw CommandError(
@@ -116,9 +140,10 @@ struct Repository {
         let patch = try await run(["diff"] + Self.patch + [from, "--"])
 
         var budget = 4 << 20
+        let far = host == nil ? [:] : await farTexts(status.untracked.filter { !$0.hasSuffix("/") })
         let added: [[String: Any]] = status.untracked.map { path in
             var entry: [String: Any] = ["path": path]
-            if !path.hasSuffix("/"), let text = readable(path, limit: min(budget, 512 << 10)) {
+            if !path.hasSuffix("/"), let text = host == nil ? readable(path, limit: min(budget, 512 << 10)) : far[path], text.utf8.count <= budget {
                 budget -= text.utf8.count
                 entry["text"] = text
             }
@@ -139,17 +164,19 @@ struct Repository {
         var entry = try await changes
         entry["last"] = await last?.first
         entry["stashes"] = await stashes.map { Self.commits($0.text) } ?? []
-        entry["operation"] = operation ?? ""
+        entry["operation"] = await operation() ?? ""
         return entry
     }
 
     /// What git is in the middle of.
-    private var operation: String? {
+    private func operation() async -> String? {
         let marks = [
             ("rebase-merge", "Rebase"), ("rebase-apply", "Rebase"), ("MERGE_HEAD", "Merge"), ("CHERRY_PICK_HEAD", "Cherry-pick"),
             ("REVERT_HEAD", "Revert"), ("BISECT_LOG", "Bisect"),
         ]
-        return marks.first { FileManager.default.fileExists(atPath: records + "/" + $0.0) }?.1
+        guard host != nil else { return marks.first { FileManager.default.fileExists(atPath: records + "/" + $0.0) }?.1 }
+        let there = Set(await git.shell(["ls", "-A", "--", records], limit: 1 << 20).text.split(separator: "\n").map(String.init))
+        return marks.first { there.contains($0.0) }?.1
     }
 
     /// The text of a file, or nil if it is something else or too long.
@@ -159,6 +186,30 @@ struct Repository {
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true,
               values.fileSize ?? .max <= limit, let data = try? Data(contentsOf: url), !data.prefix(8000).contains(0) else { return nil }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// The same for files on another computer, all in one go. Each comes after
+    /// a record mark and its name.
+    private func farTexts(_ paths: [String]) async -> [String: String] {
+        guard !paths.isEmpty else { return [:] }
+        // One line, for a login shell there that may be csh.
+        let script = #"cd "$1" || exit 1; shift; for f in "$@"; do if [ -f "$f" ] && [ ! -h "$f" ] && [ "$(wc -c < "$f")" -le 524288 ]; then printf "\036%s\037" "$f"; cat -- "$f"; fi; done"#
+        let output = await git.shell(["sh", "-c", script, "sh", root] + paths.prefix(200), limit: 4 << 20)
+        var texts: [String: String] = [:]
+        for record in output.data.split(separator: 0x1e) {
+            guard let mark = record.firstIndex(of: 0x1f) else { continue }
+            let body = record[record.index(after: mark)...]
+            guard !body.prefix(8000).contains(0) else { continue }
+            texts[String(decoding: record[..<mark], as: UTF8.self)] = String(decoding: body, as: UTF8.self)
+        }
+        return texts
+    }
+
+    /// A file of the project as it is now, as text.
+    func text(of path: String) async throws -> Data {
+        let output = await git.shell(["cat", "--", root + "/" + path], limit: 8 << 20)
+        guard output.status == 0 else { throw CommandError(output.error.isEmpty ? "Whir couldn't read \(path)" : output.error) }
+        return output.data
     }
 
     // MARK: - Files

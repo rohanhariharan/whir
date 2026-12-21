@@ -124,6 +124,15 @@ extension CommandRunner {
         return host
     }
 
+    private func shell(_ arguments: inout Arguments, _ host: RemoteHost?) throws -> String? {
+        guard let name = try arguments.option("--shell") else { return nil }
+        guard host == nil else { throw CommandError("--shell picks a shell on this Mac, so it can't go with --on", status: .usage) }
+        guard let path = Shells.find(name) else {
+            throw CommandError("there is no shell '\(name)' here; there is \(Shells.installed.map(Shells.name).joined(separator: ", "))")
+        }
+        return path
+    }
+
     private func axis(_ word: String) throws -> SplitNodeView.Axis {
         switch word {
         case "right", "horizontal": return .horizontal
@@ -144,6 +153,8 @@ extension CommandRunner {
         var target = try stage(arguments.option("--pane").map(place) ?? here(call))
         let given = try directory(&arguments, call)
         let host = try computer(&arguments, given) ?? (given == nil ? target.panel.terminal?.host : nil)
+        // The same shell as the pane it splits, unless told otherwise.
+        let program = try shell(&arguments, host) ?? (host == nil ? target.panel.terminal?.shellPath : nil)
         let directory = given ?? target.panel.content.workingDirectory
         let focus = arguments.flag("--focus")
         let command = arguments.command()
@@ -151,7 +162,7 @@ extension CommandRunner {
         try arguments.finish()
         let axis = side ?? findRoom(&target)
 
-        let terminal = TerminalView(directory: directory, host: host)
+        let terminal = TerminalView(directory: directory, host: host, shellPath: program)
         guard let fresh = target.session.split(target.panel, axis: axis, content: terminal, focus: false) else {
             throw CommandError("could not split \(target.panel.id)")
         }
@@ -264,8 +275,10 @@ extension CommandRunner {
         if let base, base.hasPrefix("-") { throw CommandError("didn't understand '\(base)'; see `whir help`", status: .usage) }
 
         // Checked first, so a mistake doesn't leave a pane behind.
-        let folder = target.panel.content.workingDirectory ?? call.request.directory
-        let repository = try await Repository.find(in: folder)
+        // Beside a pane on another computer, the project it is in over there.
+        let host = target.panel.terminal?.host
+        let folder = host != nil ? target.panel.terminal?.farFolder ?? "" : target.panel.content.workingDirectory ?? call.request.directory
+        let repository = try await Repository.find(in: folder, on: host)
         if let base, await repository.commit(base) == nil { throw CommandError("there is no branch or commit called \(base)") }
         guard let fresh = target.session.openProject(beside: target.panel, axis: side, changesSince: .some(base), focus: false), let project = fresh.project else {
             throw CommandError("could not open it beside \(target.panel.id)")
@@ -280,6 +293,7 @@ extension CommandRunner {
         // With every pane closed there is no here, and this opens the first.
         let here = tabs.current == nil ? nil : try stage(here(call))
         let given = try directory(&arguments, call), host = try computer(&arguments, given)
+        let program = try shell(&arguments, host)
         let directory = given ?? (here.map { $0.panel.content.workingDirectory } ?? call.request.directory)
         let focus = arguments.flag("--focus")
         let command = arguments.command()
@@ -297,7 +311,7 @@ extension CommandRunner {
             workspace = tabs.appendWorkspace(named: named)
         }
 
-        let terminal = TerminalView(directory: directory, host: host)
+        let terminal = TerminalView(directory: directory, host: host, shellPath: program)
         let session = tabs.addSession(terminal, to: workspace, show: focus)
         if let command { terminal.run(command) }
         let id = session.allPanels()[0].id

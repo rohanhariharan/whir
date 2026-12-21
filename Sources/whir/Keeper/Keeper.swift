@@ -166,7 +166,7 @@ final class Keeper {
         connection.queue(Frame.make(.state, json: KeeperState(
             pid: pid, shellName: shellName, isFresh: isFresh, title: title,
             exitCode: exitCode, commandEnded: commandEnded, records: records, resumes: reports.map { Array($0.records.values) },
-            commands: screen?.commands.compactMap(\.saved), place: link?.place
+            commands: screen?.commands.compactMap(\.saved), isAtPrompt: screen?.isAtPrompt, folder: screen?.folder, place: link?.place
         )))
         if !isFresh {
             if hello.screenFormat == Keeping.screenFormat, let saved = screen?.save() {
@@ -218,7 +218,7 @@ final class Keeper {
             guard let self, self.reports?.read(body, shell: self.pid) == true, let records = self.reports?.records.values else { return }
             self.window?.queue(Frame.make(.resume, json: Array(records)))
         }
-        made?.hearResumeReports()
+        made?.hearOwnSequences()
         screen = made
         if hello.isLinked == true {
             link = TmuxLink(

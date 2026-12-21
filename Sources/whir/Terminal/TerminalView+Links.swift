@@ -91,6 +91,8 @@ extension TerminalView {
         // Opening a file could run it, so it is only pointed out in Finder.
         // One from another computer isn't about a file here.
         if url.isFileURL { if host == nil { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
+        // A server over there can only be reached through Whir, so it opens in a pane.
+        else if host != nil, PortTunnels.isLocal(url) { onOpenPage?(url) }
         else { NSWorkspace.shared.open(url) }
     }
 

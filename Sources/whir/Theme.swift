@@ -88,6 +88,8 @@ struct Theme {
     var waiting: NSColor { own(0xf0b34f, 0xa86400) { $0.named[isDark ? 11 : 3] } }
     var finished: NSColor { own(0x86c96f, 0x3c7a2a) { $0.named[isDark ? 10 : 2] } }
     var failed: NSColor { own(0xf0776c, 0xb8372b) { $0.named[isDark ? 9 : 1] } }
+    /// A command that ended with exit code 0.
+    var worked: NSColor { own(0x5ea8f2, 0x2368c4) { $0.named[isDark ? 12 : 4] } }
 
     private var chromeValue: UInt32 { Palette.mix(variant.pane, 0, isDark ? 0.32 : 0.06) }
 

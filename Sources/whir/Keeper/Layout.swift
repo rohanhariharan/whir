@@ -11,6 +11,8 @@ struct Layout: Codable, Equatable {
         /// Shells remember this, as `WHIR_PANE`.
         var id: String
         var shell: String?
+        /// The shell it runs, by path, if not the one in Settings.
+        var shellPath: String?
         var folder: String?
         /// The computer it is on, if not this one.
         var host: String?
@@ -156,6 +158,7 @@ extension Layout.Node {
                 // Nothing to go back to: it never started.
                 guard let shell = terminal.shell else { return nil }
                 pane.host = terminal.host?.destination
+                pane.shellPath = terminal.shellPath
                 pane.far = terminal.host == nil ? nil : terminal.far
                 pane.shell = terminal.isCutOff ? nil : shell
                 pane.folder = terminal.workingDirectory
@@ -175,6 +178,7 @@ extension Layout.Node {
                 pane.kind = .project
                 pane.folder = project.folder
                 pane.base = project.base
+                pane.host = project.host?.destination
             } else {
                 // The welcome is for starting out, not for coming back to.
                 return nil
@@ -221,7 +225,8 @@ extension Layout.Node {
             let terminal = TerminalView(
                 directory: folder ?? pane.folder, resuming: pane.shell,
                 // Never this Mac in its place, even if the name is spoilt.
-                host: pane.host.map { RemoteHost(destination: $0) ?? RemoteHost(name: $0) }, far: pane.far
+                host: pane.host.map { RemoteHost(destination: $0) ?? RemoteHost(name: $0) }, far: pane.far,
+                shellPath: pane.shellPath
             )
             if let editor = pane.editor, let file = pane.editing, pane.shell != nil { terminal.editor = (editor, file) }
             terminal.earlier = earlier[pane.id]
@@ -231,7 +236,7 @@ extension Layout.Node {
             content = terminal
         case .browser: content = BrowserView(url: pane.address.flatMap(URL.init), directory: pane.folder)
         case .document: content = ReaderView(file: URL(fileURLWithPath: pane.address ?? "/"), directory: pane.folder)
-        case .project: content = ProjectView(folder: pane.folder ?? NSHomeDirectory(), base: pane.base)
+        case .project: content = ProjectView(folder: pane.folder ?? NSHomeDirectory(), base: pane.base, host: pane.host.map { RemoteHost(destination: $0) ?? RemoteHost(name: $0) })
         }
         return PanelView(content, id: pane.id.isEmpty ? nil : pane.id)
     }

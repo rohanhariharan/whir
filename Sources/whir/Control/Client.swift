@@ -157,13 +157,14 @@ enum Client {
 
       list                                  every workspace, session and pane
       split [right|down] [-- command]       open a pane where there is room; prints its name
-            --pane p1  --cwd folder  --on computer  --focus
+            --pane p1  --cwd folder  --on computer  --shell fish  --focus
       open <file>                           show a file, kept up to date; prints the pane
             --right|--down  --pane p1  --focus
       diff [branch or commit]               show what has changed, kept up to date; prints the pane
             --right|--down  --pane p1  --focus
       new [-- command]                      open a session in the background
-            --workspace name  --new-workspace name  --cwd folder  --on computer  --focus
+            --workspace name  --new-workspace name  --cwd folder  --on computer
+            --shell fish  --focus
       bg -- command                         run it out of sight; prints its pane
             --name words  --cwd folder  --notify
       bg                                    what is running there, and how the last ten ended

@@ -110,6 +110,10 @@ struct KeeperState: Codable {
     var resumes: [Resume]?
     /// Where the commands on its screen are.
     var commands: [CommandMark.Saved]?
+    /// The shell is showing a prompt, waiting for a command.
+    var isAtPrompt: Bool?
+    /// Where the shell last said it was.
+    var folder: String?
     /// Where a shell on another computer is.
     var place: TmuxLink.Place?
 }

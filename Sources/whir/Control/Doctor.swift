@@ -37,12 +37,16 @@ enum Doctor {
             bad("the app isn't running, or isn't answering at \(Control.socketPath)")
         }
 
-        let shell = (TerminalSession.shell as NSString).lastPathComponent
-        let startup = URL(fileURLWithPath: Control.socketPath).deletingLastPathComponent().appendingPathComponent("zsh/.zshenv")
-        let ours = Bundle.module.url(forResource: "shell", withExtension: "zsh").flatMap { try? Data(contentsOf: $0) }
-        if shell != "zsh" { good("your shell is \(shell); only zsh says how each command ended") }
-        else if ours != nil, (try? Data(contentsOf: startup)) == ours { good("zsh says how each command ended") }
-        else { bad("zsh's startup file for Whir is missing or old; opening Whir again writes it") }
+        let shell = Shells.name(of: Shells.preferred)
+        let places = ["zsh": "zsh/.zshenv", "bash": "bash/whir.bash", "fish": "fish/whir.fish"]
+        if let place = places[shell] {
+            let startup = URL(fileURLWithPath: Control.socketPath).deletingLastPathComponent().appendingPathComponent(place)
+            let ours = Bundle.module.url(forResource: "shell", withExtension: shell).flatMap { try? Data(contentsOf: $0) }
+            if ours != nil, (try? Data(contentsOf: startup)) == ours { good("\(shell) says how each command ended") }
+            else { bad("\(shell)'s startup file for Whir is missing or old; opening Whir again writes it") }
+        } else {
+            good("your shell is \(shell); only zsh, bash and fish say how each command ended")
+        }
 
         let skill = Client.skillFile(in: Client.skillFolder)
         if let text = try? String(contentsOf: skill, encoding: .utf8) {

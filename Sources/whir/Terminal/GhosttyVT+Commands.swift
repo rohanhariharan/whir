@@ -75,6 +75,7 @@ extension GhosttyVT {
     }
 
     func commandStarted(_ line: String?) {
+        isAtPrompt = false
         guard !isFullScreen, let start = track(GHOSTTY_POINT_TAG_ACTIVE, cursorRow) else { return }
         if let row = CommandMark.row(start) { forgetCommands(from: row) }
         let mark = CommandMark(line: line)
@@ -167,16 +168,27 @@ extension GhosttyVT {
         ghostty_terminal_scroll_viewport(terminal, target)
     }
 
-    /// The commands on screen that are over, by line, and whether each worked.
-    var commandsInView: [(row: Int, failed: Bool)] {
-        guard !commands.isEmpty, !isFullScreen else { return [] }
+    enum MarkState { case waiting, worked, failed }
+
+    /// A mark for each command on screen, by line: finished ones by how they
+    /// ended, the one running and the prompt being typed at as waiting.
+    var commandsInView: [(row: Int, state: MarkState)] {
+        guard !isFullScreen, !commands.isEmpty || isAtPrompt else { return [] }
         let scroll = scroll
-        var found: [(row: Int, failed: Bool)] = []
+        var found: [(row: Int, state: MarkState)] = []
+        if isAtPrompt {
+            let row = scroll.total - rows + cursorRow
+            if row >= scroll.offset, row < scroll.offset + scroll.visible { found.append((row - scroll.offset, .waiting)) }
+        }
         // From the newest, which is nearly always where you are.
         for mark in commands.reversed() {
             guard let row = mark.row, row >= scroll.offset else { break }
-            guard row < scroll.offset + scroll.visible, let code = mark.exitCode, !mark.isCleared else { continue }
-            found.append((row - scroll.offset, code != 0))
+            guard row < scroll.offset + scroll.visible, !mark.isCleared, !found.contains(where: { $0.row == row - scroll.offset }) else { continue }
+            if !mark.isOver {
+                found.append((row - scroll.offset, .waiting))
+            } else if let code = mark.exitCode {
+                found.append((row - scroll.offset, code == 0 ? .worked : .failed))
+            }
         }
         return found
     }

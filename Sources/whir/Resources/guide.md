@@ -21,10 +21,11 @@ whir list                                # every pane: program, folder, state
 whir split -- npm test                   # run something beside you; prints its name, e.g. p2
 whir split --cwd ../api                  # a shell in another folder
 whir split --on build-box -- make        # on another computer, over ssh
+whir split --shell bash -- ./test.sh     # in another shell: bash, fish, or any installed
 whir new --new-workspace review -- claude  # in the background, out of the way
 whir read p2                             # what is on its screen
 whir read p2 --lines 200                 # further back; --all for everything
-whir read p2 --last                      # only what its last command printed (zsh)
+whir read p2 --last                      # only what its last command printed (zsh, bash, fish)
 whir send p2 "git status" --enter        # type into it
 whir send p2 - --enter < prompt.md       # long or multi-line text
 whir key p2 ctrl-c                       # keys: enter, up, escape, shift-tab, alt-b …
@@ -52,11 +53,13 @@ whir wait p2 --exit                      # until the pane is closed
 ```
 
 `--on` takes a name from `~/.ssh/config` or `user@address`. The command is typed once
-someone is signed in, so if ssh asks for a password, leave that to the person. Whir
-can't see when a command over there ends: wait with `--text` or `--quiet`. If the pane
-says `not connected`, `whir key p2 enter` connects again; if the computer has tmux, what
-you started is still running. Use only computers the person
-told you to.
+someone is signed in, so if ssh asks for a password, leave that to the person. With
+zsh, bash or fish over there, commands are marked as they are here, so `read --last`
+works; with another shell, wait with `--text` or `--quiet`. If the pane says `not
+connected`, `whir key p2 enter` connects again; if the computer has tmux, what you
+started is still running. Beside a pane over there, `whir browser open localhost:3000
+--pane p2` opens a server running there, through ssh, and `whir diff --pane p2` shows
+the project that pane is in. Use only computers the person told you to.
 
 To watch something as it happens, follow it. This prints the last ten lines and
 then each new one, and ends when the command does:

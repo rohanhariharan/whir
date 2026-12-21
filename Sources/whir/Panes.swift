@@ -58,7 +58,10 @@ final class PanelView: NSView {
     var heading: PanelHeader.Heading {
         func short(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
         if let browser { return .init(title: browser.title, program: "browser") }
-        if let project { return .init(title: project.title, detail: short(project.repository?.root ?? project.folder), program: "project") }
+        if let project {
+            let place = project.repository?.root ?? project.folder
+            return .init(title: project.title, detail: project.host.map { "\($0.name):\(place)" } ?? short(place), program: "project")
+        }
         if let reader {
             let folder = short(reader.file.deletingLastPathComponent().path)
             return .init(title: reader.title, detail: reader.problem == "deleted" ? "Deleted from \(folder)" : folder, program: "document")
