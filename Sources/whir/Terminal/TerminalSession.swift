@@ -97,7 +97,7 @@ final class TerminalSession {
         environment.merge(extra) { $1 }
         environment["PATH"] = searchPath
         let startup = remote == nil ? Shells.startup(for: shell) : (arguments: nil, environment: [:], marks: false)
-        // Whir's zsh startup reads yours from where you keep it.
+        // Jet's zsh startup reads yours from where you keep it.
         if startup.environment["ZDOTDIR"] != nil { environment["WHIR_ZDOTDIR"] = environment["ZDOTDIR"] }
         environment.merge(startup.environment) { $1 }
 

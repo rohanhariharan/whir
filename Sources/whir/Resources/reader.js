@@ -30,7 +30,7 @@
     if (/^[^/?#:]+\.\w+(?::\d+)+$/.test(address)) address = "./" + address
     try { return new URL(address, base) } catch { return null }
   }
-  // Files are asked for through Whir, which decides what may be opened.
+  // Files are asked for through Jet, which decides what may be opened.
   const local = (url) => {
     if (url.protocol !== "file:") return url
     return new URL("whir-doc://doc" + url.pathname + url.hash)

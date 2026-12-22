@@ -1,6 +1,6 @@
-# bash reads this in a Whir pane in place of ~/.bashrc. A login shell would skip
-# it, so Whir starts bash as an ordinary interactive one, and this reads your
-# login files the way a login shell would. All it adds is a note to Whir of
+# bash reads this in a Jet pane in place of ~/.bashrc. A login shell would skip
+# it, so Jet starts bash as an ordinary interactive one, and this reads your
+# login files the way a login shell would. All it adds is a note to Jet of
 # where each command's output starts and stops, how the command ended, and
 # which folder you are in.
 [ -r /etc/profile ] && . /etc/profile

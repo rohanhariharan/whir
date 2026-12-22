@@ -67,7 +67,7 @@ final class TerminalView: NSView, PaneContent {
     let shellPath: String?
     private var lastResume: (resume: Resume, seen: Date)?
     /// How to start the program in here again, if it has said. For a moment
-    /// after it ends too: a restart stops programs before it stops Whir.
+    /// after it ends too: a restart stops programs before it stops Jet.
     var resume: Resume? {
         if let running = reported.filter(\.isRunning).max(by: { $0.time < $1.time }) { lastResume = (running, Date()) }
         guard let lastResume, reported.contains(lastResume.resume), Date().timeIntervalSince(lastResume.seen) < 2 else { return nil }
@@ -121,6 +121,8 @@ final class TerminalView: NSView, PaneContent {
 
     private var textObserver: NSObjectProtocol?
     private let scrollThumb = CALayer()
+    private let progressBar = ProgressLine()
+    private var progress: TerminalProgress? { didSet { if progress != oldValue { placeProgress() } } }
     /// Beside each command on screen: filled if it worked, a red bar if not.
     private var commandDots: [CommandDot] = []
     private var scrollThumbTimer: Timer?
@@ -194,6 +196,9 @@ final class TerminalView: NSView, PaneContent {
         scrollThumb.cornerRadius = 3
         scrollThumb.opacity = 0
         layer?.addSublayer(scrollThumb)
+        progressBar.isHidden = true
+        progressBar.zPosition = 1
+        layer?.addSublayer(progressBar)
 
         session.isRemote = host != nil
         use(GhosttyVT(cols: 80, rows: 24))
@@ -293,11 +298,18 @@ final class TerminalView: NSView, PaneContent {
         }
 
         ghostty?.onAgentReport = { [weak self] report in self?.updateRecords { $0.apply(report) } }
-        ghostty?.onPrompt = { [weak self] in self?.updateRecords { $0.programEnded() } }
+        ghostty?.onPrompt = { [weak self] in
+            // A program that died partway can't take its bar away itself.
+            self?.progress = nil
+            self?.updateRecords { $0.programEnded() }
+        }
+        progress = nil
+        ghostty?.onProgress = { [weak self] progress in self?.progress = progress }
         ghostty?.onTitle = { [weak self] title in self?.given = (title, Date()) }
         ghostty?.onCommandStart = { [weak self] in self?.command = (Date(), nil) }
         ghostty?.onCommandEnd = { [weak self] code in
             guard let self else { return }
+            self.progress = nil
             self.exitCode = code
             self.commandEnded = Date()
             guard let command = self.command else { return }
@@ -625,6 +637,7 @@ final class TerminalView: NSView, PaneContent {
 
         if !isHeld { updateSnapshot() }
         placeScrollThumb()
+        placeProgress()
         placeCommandDots()
 
         // Without a screen to show it on, asking for a frame can take a second,
@@ -658,7 +671,7 @@ final class TerminalView: NSView, PaneContent {
         }
     }
 
-    /// The terminal's own contents, then everything Whir draws on top of them.
+    /// The terminal's own contents, then everything Jet draws on top of them.
     private func updateSnapshot() {
         guard let ghostty else { return }
         // Searching may scroll to a match, so it goes before reading the grid.
@@ -707,6 +720,10 @@ final class TerminalView: NSView, PaneContent {
         let travel = CGFloat(scroll.offset) / CGFloat(scroll.total - scroll.visible)
         scrollThumb.frame = CGRect(x: bounds.width - 9, y: 6 + (track - height) * travel, width: 6, height: height)
         scrollThumb.backgroundColor = Theme.current.ink.withAlphaComponent(0.28).cgColor
+    }
+
+    private func placeProgress() {
+        progressBar.show(progress, width: bounds.width, theme: Theme.current)
     }
 
     private func placeCommandDots() {

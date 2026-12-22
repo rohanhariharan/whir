@@ -1,6 +1,6 @@
 import Foundation
 
-/// A coding agent Whir knows how to introduce itself to.
+/// A coding agent Jet knows how to introduce itself to.
 struct CodingAgent: Identifiable, Equatable {
     let name: String
     let command: String
@@ -22,20 +22,20 @@ struct CodingAgent: Identifiable, Equatable {
     /// How the request starts, which is enough to find it on a screen.
     static let opening = "Add a short note to"
 
-    /// What Whir types for you. One line under 150 characters: given more,
+    /// What Jet types for you. One line under 150 characters: given more,
     /// agents show "Pasted text" in its place, and nobody could read it first.
     var request: String {
-        "\(Self.opening) \(shownFile): when WHIR_PANE is set, I'm in Whir, so run `whir guide` to learn how to use it."
+        "\(Self.opening) \(shownFile): when JET_PANE is set, I'm in Jet, so run `jet guide` to learn how to use it."
     }
 
     var shownFile: String { "~/" + instructions }
 
     static var home = NSHomeDirectory()
 
-    /// Its file already mentions Whir.
+    /// Its file already mentions Jet.
     var knowsWhir: Bool {
         guard let text = try? String(contentsOfFile: Self.home + "/" + instructions, encoding: .utf8) else { return false }
-        return text.contains("whir guide") || text.contains("WHIR_PANE")
+        return text.contains("jet guide") || text.contains("JET_PANE") || text.contains("whir guide") || text.contains("WHIR_PANE")
     }
 
     // MARK: - Finding them

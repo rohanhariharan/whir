@@ -3,8 +3,8 @@ import UniformTypeIdentifiers
 import WebKit
 
 /// A page for words that came from somebody else. It runs none of their scripts
-/// and loads nothing but pictures on this Mac. Whir's own scripts put things on
-/// it from a world they can't reach, and every link comes back to Whir.
+/// and loads nothing but pictures on this Mac. Jet's own scripts put things on
+/// it from a world they can't reach, and every link comes back to Jet.
 final class QuietPage: NSObject, WKNavigationDelegate {
     static let scheme = "whir-doc"
     private static let home = "\(scheme)://page/"
@@ -17,7 +17,7 @@ final class QuietPage: NSObject, WKNavigationDelegate {
     /// start over.
     var onReady: (() -> Void)?
     var onLink: ((URL) -> Void)?
-    /// Whir's own scripts have something to say. A page's can't reach this.
+    /// Jet's own scripts have something to say. A page's can't reach this.
     var onMessage: (([String: Any]) -> Void)?
 
     init(scripts: [String], styles: [String]) {

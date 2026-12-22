@@ -31,12 +31,12 @@ enum RemoteStartup {
         """
     }
 
-    /// Starts your shell over there the way one starts here. A shell Whir has
+    /// Starts your shell over there the way one starts here. A shell Jet has
     /// no file for starts as it would have anyway.
     private static let launcher = """
     #!/bin/sh
-    # Whir starts your shell with this, to mark each command with how it ended.
-    # It is written again each time Whir connects; removing it changes nothing.
+    # Jet starts your shell with this, to mark each command with how it ended.
+    # It is written again each time Jet connects; removing it changes nothing.
     here=$(dirname "$0")
     case "${SHELL##*/}" in
     zsh)

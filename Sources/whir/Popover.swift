@@ -26,7 +26,7 @@ final class Popover: NSView {
         super.init(frame: .zero)
         frost.material = .popover
         frost.blendingMode = .withinWindow
-        // The same whether or not Whir is in front.
+        // The same whether or not Jet is in front.
         frost.state = .active
         for view in [shade, frost, edge, card] { addSubview(view) }
         card.addSubview(content)

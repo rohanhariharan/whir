@@ -1,6 +1,6 @@
 import AppKit
 
-/// Whir's icon: a white pinwheel on the gradient, one in colour on black, or one
+/// Jet's icon: a white jet over a dusk horizon, one in colour on black, or one
 /// of glass. Normally the Mac's light or dark mode picks between the first two.
 enum AppIcon: String, CaseIterable {
     case system, light, dark, glass

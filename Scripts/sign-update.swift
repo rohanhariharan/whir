@@ -1,4 +1,4 @@
-// Signs a release, so that Whir will install it by itself.
+// Signs a release, so that Jet will install it by itself.
 //
 //   swift Scripts/sign-update.swift new-key            once; prints the public half
 //   swift Scripts/sign-update.swift <version> <zip> [changes.md]
@@ -6,12 +6,12 @@
 //
 // changes.md is what is new, one change to a line (a leading "- " is fine).
 // A commit goes at the end in brackets, "Marks in fish (cf54349)", or first, as
-// `git log --oneline` prints it. It is signed with today's date, and Whir shows
+// `git log --oneline` prints it. It is signed with today's date, and Jet shows
 // it once the update has opened.
 //
 // The private half stays in ~/.config/whir/update-key, readable only by you.
 // Keep a copy somewhere safe, and never in the repository: whoever has it can
-// put software on the Mac of everyone who uses Whir.
+// put software on the Mac of everyone who uses Jet.
 import CryptoKit
 import Foundation
 

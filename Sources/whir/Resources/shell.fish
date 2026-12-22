@@ -1,5 +1,5 @@
-# fish reads this in a Whir pane, after your own config. For fish 3, it tells
-# Whir which folder you are in at each prompt, where each command's output
+# fish reads this in a Jet pane, after your own config. For fish 3, it tells
+# Jet which folder you are in at each prompt, where each command's output
 # starts and stops, and how the command ended.
 status is-interactive; or return
 # fish 4 and later do all of this themselves.

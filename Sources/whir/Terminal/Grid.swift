@@ -46,6 +46,11 @@ struct GridSnapshot {
     var cursorY = 0
     var cursorVisible = true
     var cursorShape = CursorShape.block
+    /// The default text, background and cursor colours a program chose for
+    /// itself (OSC 10, 11 and 12), in place of the theme's.
+    var ink: SIMD4<Float>?
+    var pane: SIMD4<Float>?
+    var accent: SIMD4<Float>?
 
     enum CursorShape {
         case block, bar, underline, hollow

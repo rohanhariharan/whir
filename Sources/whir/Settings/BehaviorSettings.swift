@@ -18,14 +18,14 @@ struct BehaviorSettings: View {
     private var status: String {
         switch updater.stage {
         case let .downloading(done): return "Downloading, \(Int(done * 100))%."
-        case .installing: return "Installing. Whir will close and open again."
+        case .installing: return "Installing. Jet will close and open again."
         case .idle: break
         }
         if let problem = updater.problem { return problem }
         if updates.isChecking { return "Checking…" }
         if let problem = updates.problem { return problem }
         if updates.available != nil {
-            return canInstall ? "\(updates.available!) is ready. Your terminals keep running while Whir restarts."
+            return canInstall ? "\(updates.available!) is ready. Your terminals keep running while Jet restarts."
                 : "A newer version is ready. Put it in Applications in place of this one."
         }
         guard let last = updates.lastCheck else { return "Not checked yet." }
@@ -40,8 +40,8 @@ struct BehaviorSettings: View {
                         Button(isDefault ? "Use Terminal Instead" : "Make Default") { setDefault(!isDefault) }
                     } label: {
                         SettingLabel(
-                            title: isDefault ? "Whir is your default terminal" : "Default terminal",
-                            detail: "Scripts you open in Finder, and ssh links, open in \(isDefault ? "Whir" : "your default terminal")."
+                            title: isDefault ? "Jet is your default terminal" : "Default terminal",
+                            detail: "Scripts you open in Finder, and ssh links, open in \(isDefault ? "Jet" : "your default terminal")."
                         )
                     }
                 }
@@ -64,7 +64,7 @@ struct BehaviorSettings: View {
                 }
                 .onChange(of: shell) { _, value in Preferences.shell = value.isEmpty ? nil : value }
                 Picker(selection: $opener) {
-                    Text("Whir’s viewer").tag(Preferences.FileOpener.viewer)
+                    Text("Jet’s viewer").tag(Preferences.FileOpener.viewer)
                     Text("nano").tag(Preferences.FileOpener.nano)
                 } label: {
                     SettingLabel(
@@ -82,14 +82,14 @@ struct BehaviorSettings: View {
                 } label: {
                     SettingLabel(
                         title: "When you quit",
-                        detail: "Terminals you keep carry on without a window, and are here when you open Whir again. Restarting your Mac stops them, and they start again in their folders."
+                        detail: "Terminals you keep carry on without a window, and are here when you open Jet again. Restarting your Mac stops them, and they start again in their folders."
                     )
                 }
                 .onChange(of: quitting) { _, value in Preferences.quitting = value }
                 Toggle(isOn: $reopens) {
                     SettingLabel(
                         title: "Reopen programs after a restart",
-                        detail: "Panes come back in their folders. Claude Code and OpenCode carry on their conversations, and programs that tell Whir how (OSC 7577) start again."
+                        detail: "Panes come back in their folders. Claude Code and OpenCode carry on their conversations, and programs that tell Jet how (OSC 7577) start again."
                     )
                 }
                 .onChange(of: reopens) { _, value in Preferences.reopensAgents = value }
@@ -127,12 +127,12 @@ struct BehaviorSettings: View {
                             Button("Check Now") { Task { await updates.check() } }.disabled(updates.isChecking)
                         }
                     } label: {
-                        SettingLabel(title: "Whir \(version)", detail: status)
+                        SettingLabel(title: "Jet \(version)", detail: status)
                     }
                     Toggle(isOn: $updates.isAutomatic) {
                         SettingLabel(
                             title: "Check every day",
-                            detail: "Whir asks ptype.app for the newest version number, and nothing else."
+                            detail: "Jet asks ptype.app for the newest version number, and nothing else."
                         )
                     }
                 }

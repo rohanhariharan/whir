@@ -61,7 +61,7 @@ struct Worktrees {
         var path: String
         var branch = ""
         var isMain = false
-        /// Whir made it, along with its branch.
+        /// Jet made it, along with its branch.
         var isOurs = false
         /// The branch it goes back into.
         var base = ""
@@ -101,7 +101,7 @@ struct Worktrees {
         return Worktrees(main: first.path, here: repository.root, git: git)
     }
 
-    /// Where Whir keeps the copies it makes: out of the project, so nothing
+    /// Where Jet keeps the copies it makes: out of the project, so nothing
     /// there has to ignore them, and on a path with no spaces in it.
     static var folder: String {
         ProcessInfo.processInfo.environment["WHIR_WORKTREES"] ?? NSHomeDirectory() + "/.whir/worktrees"
@@ -149,7 +149,7 @@ struct Worktrees {
         let trees = try await all()
         // git gives the real path, and tidying one up can change it: /private/tmp
         // becomes /tmp.
-        guard let found = trees.first(where: { $0.branch == name }) ?? trees.first(where: { $0.path == name }) else { throw CommandError("there is no worktree for \(name); see `whir worktree`") }
+        guard let found = trees.first(where: { $0.branch == name }) ?? trees.first(where: { $0.path == name }) else { throw CommandError("there is no worktree for \(name); see `jet worktree`") }
         return found
     }
 
@@ -178,7 +178,7 @@ struct Worktrees {
     }
 
     /// The branch a new worktree starts from and goes back into: the one you
-    /// are on or, inside a worktree Whir made, the one that came from.
+    /// are on or, inside a worktree Jet made, the one that came from.
     func startingBranch() async throws -> String {
         let trees = try await all()
         guard let tree = trees.first(where: { $0.path == here }) else { return trees.first?.branch ?? "" }
@@ -241,7 +241,7 @@ struct Worktrees {
         return standing
     }
 
-    /// Delete the copy and, if Whir made it, its branch. Work that is nowhere
+    /// Delete the copy and, if Jet made it, its branch. Work that is nowhere
     /// else stops this unless `discarding`.
     func remove(_ tree: Tree, discarding: Bool) async throws {
         guard !tree.isMain else { throw CommandError("that is the project itself, not a worktree of it") }

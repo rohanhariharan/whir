@@ -37,10 +37,10 @@ final class GhosttyVT {
     var onCommandStart: (() -> Void)?
     /// Where each command is, oldest first: see GhosttyVT+Commands.
     var commands: [CommandMark] = []
-    /// Whir's zsh says when it shows a prompt; true until the next command starts.
+    /// Jet's zsh says when it shows a prompt; true until the next command starts.
     var isAtPrompt = false
 
-    /// The folder the shell last said it was in (OSC 7), as a path. Whir's own
+    /// The folder the shell last said it was in (OSC 7), as a path. Jet's own
     /// startup files say so at each prompt; it is how a pane on another
     /// computer knows where it is.
     var folder: String? {
@@ -80,11 +80,14 @@ final class GhosttyVT {
     /// The program asked for a notification (OSC 9 or 777).
     var onNotification: ((_ title: String, _ body: String) -> Void)?
 
+    /// The program said how far along it is (OSC 9;4), or nil: it is done.
+    var onProgress: ((TerminalProgress?) -> Void)?
+
     /// A program said how to start it again (OSC 7577). Only once asked for with
     /// `hearOwnSequences`.
     var onResumeReport: ((String) -> Void)?
 
-    /// Listen for sequences only Whir uses: OSC 7577, and the note Whir's zsh
+    /// Listen for sequences only Jet uses: OSC 7577, and the note Jet's zsh
     /// leaves at each prompt.
     func hearOwnSequences() {
         var limit = 16 * 1024
@@ -181,6 +184,16 @@ final class GhosttyVT {
         ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cursor)
     }
 
+    /// A colour the program set over the theme's, or nil while it is the theme's.
+    private func chosen(_ now: GhosttyTerminalData, usual: GhosttyTerminalData) -> SIMD4<Float>? {
+        var set = GhosttyColorRgb(r: 0, g: 0, b: 0)
+        var theme = GhosttyColorRgb(r: 0, g: 0, b: 0)
+        guard ghostty_terminal_get(terminal, now, &set) == GHOSTTY_SUCCESS,
+              ghostty_terminal_get(terminal, usual, &theme) == GHOSTTY_SUCCESS,
+              (set.r, set.g, set.b) != (theme.r, theme.g, theme.b) else { return nil }
+        return SIMD4(Float(set.r) / 255, Float(set.g) / 255, Float(set.b) / 255, 1)
+    }
+
     // MARK: - Feeding
 
     func write(_ bytes: ArraySlice<UInt8>) {
@@ -249,6 +262,9 @@ final class GhosttyVT {
         if ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_CURSOR_VISIBLE, &visible) == GHOSTTY_SUCCESS {
             snapshot.cursorVisible = visible && onScreen
         }
+        snapshot.ink = chosen(GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND, usual: GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND_DEFAULT)
+        snapshot.pane = chosen(GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND, usual: GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND_DEFAULT)
+        snapshot.accent = chosen(GHOSTTY_TERMINAL_DATA_COLOR_CURSOR, usual: GHOSTTY_TERMINAL_DATA_COLOR_CURSOR_DEFAULT)
         var shape = GHOSTTY_CURSOR_STYLE_BLOCK
         if ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_CURSOR_VISUAL_STYLE, &shape) == GHOSTTY_SUCCESS {
             switch shape {
@@ -529,6 +545,9 @@ final class GhosttyVT {
         ghostty_terminal_set(
             terminal, GHOSTTY_TERMINAL_OPT_DESKTOP_NOTIFICATION, unsafeBitCast(ghosttyNotificationCallback, to: UnsafeRawPointer.self)
         )
+        ghostty_terminal_set(
+            terminal, GHOSTTY_TERMINAL_OPT_PROGRESS_REPORT, unsafeBitCast(ghosttyProgressCallback, to: UnsafeRawPointer.self)
+        )
     }
 
     fileprivate func reply(_ bytes: ArraySlice<UInt8>) {
@@ -650,6 +669,21 @@ private let ghosttyNotificationCallback: @convention(c) (
         .onNotification?(String(decoding: bytes(of: note.title), as: UTF8.self), String(decoding: bytes(of: note.body), as: UTF8.self))
 }
 
+private let ghosttyProgressCallback: @convention(c) (
+    GhosttyTerminal?, UnsafeMutableRawPointer?, UnsafePointer<GhosttyTerminalProgressReport>?
+) -> Void = { _, userdata, report in
+    guard let userdata, let report = report?.pointee else { return }
+    let fraction = report.progress < 0 ? nil : Double(report.progress) / 100
+    let progress: TerminalProgress? = switch report.state {
+    case GHOSTTY_TERMINAL_PROGRESS_STATE_SET: TerminalProgress(kind: .running, fraction: fraction ?? 0)
+    case GHOSTTY_TERMINAL_PROGRESS_STATE_ERROR: TerminalProgress(kind: .failed, fraction: fraction)
+    case GHOSTTY_TERMINAL_PROGRESS_STATE_PAUSE: TerminalProgress(kind: .paused, fraction: fraction)
+    case GHOSTTY_TERMINAL_PROGRESS_STATE_INDETERMINATE: TerminalProgress(kind: .running, fraction: nil)
+    default: nil
+    }
+    Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue().onProgress?(progress)
+}
+
 private let ghosttyStatusCallback: @convention(c) (
     GhosttyTerminal?, UnsafeMutableRawPointer?, UnsafePointer<GhosttyTerminalProgramStatus>?
 ) -> Void = { _, userdata, report in
@@ -705,7 +739,7 @@ private let ghosttyPromptCallback: @convention(c) (
     let object = Unmanaged<GhosttyVT>.fromOpaque(userdata).takeUnretainedValue()
     switch event.kind {
     case GHOSTTY_SEMANTIC_PROMPT_PROMPT_START:
-        // Shells that mark prompts themselves, like fish 4, need no note from Whir.
+        // Shells that mark prompts themselves, like fish 4, need no note from Jet.
         object.isAtPrompt = true
         object.onPrompt?()
     case GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START:

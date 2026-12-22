@@ -14,7 +14,7 @@ final class GlassView: NSView {
         wantsLayer = true
         frost.blendingMode = .behindWindow
         frost.material = .popover
-        // The same whether or not Whir is in front: it is often beside
+        // The same whether or not Jet is in front: it is often beside
         // something else you are working in.
         frost.state = .active
         tint.wantsLayer = true

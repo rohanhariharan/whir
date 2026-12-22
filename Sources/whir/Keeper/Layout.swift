@@ -8,7 +8,7 @@ struct Layout: Codable, Equatable {
     struct Pane: Codable, Equatable {
         enum Kind: String, Codable { case terminal, browser, document, project }
         var kind: Kind
-        /// Shells remember this, as `WHIR_PANE`.
+        /// Shells remember this, as `JET_PANE`.
         var id: String
         var shell: String?
         /// The shell it runs, by path, if not the one in Settings.
@@ -140,7 +140,7 @@ struct Layout: Codable, Equatable {
         let strays = running.filter(missing.contains)
         if !strays.isEmpty {
             if kept.workspaces.isEmpty {
-                kept.workspaces = [Place(name: "whir", color: 0, collapsed: false, selected: 0, sessions: [])]
+                kept.workspaces = [Place(name: "jet", color: 0, collapsed: false, selected: 0, sessions: [])]
             }
             // Their own names for themselves are lost, so they get new ones.
             kept.workspaces[kept.active].sessions += strays.map { Group(root: Node(pane: Pane(kind: .terminal, id: "", shell: $0))) }

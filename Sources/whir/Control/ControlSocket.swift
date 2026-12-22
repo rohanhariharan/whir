@@ -1,13 +1,21 @@
 import Darwin
 import Foundation
 
-/// A unix socket in Application Support: the app listens, `whir <command>`
+/// A unix socket in Application Support: the app listens, `jet <command>`
 /// speaks. One binary, two modes — there is no separate client to install.
 ///
 /// Each connection carries one request and one response, each a line of JSON.
 enum Control {
-    static let socketVariable = "WHIR_SOCKET"
-    static let paneVariable = "WHIR_PANE"
+    static let socketVariable = "JET_SOCKET"
+    static let paneVariable = "JET_PANE"
+
+    /// What a variable says, under its name now or the one it had as Whir,
+    /// which scripts and notes to agents may still use.
+    static func value(_ name: String, in environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
+        environment[name] ?? environment[legacy(name)]
+    }
+
+    static func legacy(_ name: String) -> String { "WHIR_" + name.dropFirst(4) }
 
     static var directory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -17,7 +25,7 @@ enum Control {
     /// Panes are told which app they belong to, so a command run in one always
     /// reaches the window it is in, even with a second copy running.
     static var socketPath: String {
-        ProcessInfo.processInfo.environment[socketVariable] ?? defaultPath
+        value(socketVariable) ?? defaultPath
     }
 
     private static var defaultPath: String { directory.appendingPathComponent("control.sock").path }
@@ -26,7 +34,7 @@ enum Control {
     /// must not take the other's socket away.
     static let serverPath: String = {
         let environment = ProcessInfo.processInfo.environment
-        let path = environment[paneVariable] == nil ? environment[socketVariable] ?? defaultPath : defaultPath
+        let path = value(paneVariable, in: environment) == nil ? value(socketVariable, in: environment) ?? defaultPath : defaultPath
         guard let other = connect(to: path) else { return path }
         close(other)
         return fallbackPath
@@ -222,7 +230,7 @@ final class ControlServer {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let line = Control.readLine(from: client, limit: 16 * 1024 * 1024) else { return }
             guard let request = try? JSONDecoder().decode(ControlRequest.self, from: line) else {
-                connection.answer(ControlResponse(status: 1, error: "this whir and the one running are different versions"))
+                connection.answer(ControlResponse(status: 1, error: "this jet and the one running are different versions"))
                 return
             }
             DispatchQueue.main.async { self?.onRequest?(request, connection) }

@@ -1,7 +1,7 @@
 import AppKit
 import Combine
 
-/// A small round arrow at the foot of the sidebar, there only when a newer Whir
+/// A small round arrow at the foot of the sidebar, there only when a newer Jet
 /// is. Under the pointer it opens out to say what pressing it does, and while
 /// the update comes down a ring around it fills.
 final class UpdateButton: NSView {
@@ -47,7 +47,7 @@ final class UpdateButton: NSView {
         failed = stage == .idle && updater.problem != nil
         isHidden = version == nil
         if isHidden { isHovered = false }
-        let name = version.map { "Whir \($0)" } ?? "Whir"
+        let name = version.map { "Jet \($0)" } ?? "Jet"
         switch stage {
         case let .downloading(done): (words, toolTip) = ("\(Int(done * 100))% done", name)
         case .installing: (words, toolTip) = ("Installing…", name)
@@ -118,7 +118,7 @@ final class UpdateButton: NSView {
     }
 
     override var mouseDownCanMoveWindow: Bool { false }
-    // Whir restarts when this is pressed, so a click that only brings the window
+    // Jet restarts when this is pressed, so a click that only brings the window
     // forward, before the words have shown, isn't enough.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
     override func accessibilityPerformPress() -> Bool {

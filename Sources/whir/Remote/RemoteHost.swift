@@ -182,7 +182,7 @@ struct RemoteHost: Equatable {
         /// As `uname` puts them, such as Darwin and arm64.
         var system: String
         var processor: String
-        /// Where whir is, if it is there.
+        /// Where jet is, if it is there.
         var whir: String?
     }
 
@@ -193,7 +193,7 @@ struct RemoteHost: Equatable {
         let options = connection() + ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"] + target
         let output = await Tool(url: URL(fileURLWithPath: Self.program)).run(options + ["uname -s; uname -m; command -v whir || true"], in: NSHomeDirectory(), limit: 64 << 10, timeout: 20)
         guard output.status == 0, let machine = Self.machine(from: output.text) else {
-            throw CommandError(output.error.isEmpty ? "\(name) gave an answer Whir doesn't understand" : output.error)
+            throw CommandError(output.error.isEmpty ? "\(name) gave an answer Jet doesn't understand" : output.error)
         }
         return machine
     }

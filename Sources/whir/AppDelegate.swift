@@ -7,7 +7,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let control = ControlServer()
     private var commands: CommandRunner?
 
+    /// An update from Whir lands where Whir was, so the file is still called
+    /// that. Give it its own name and open it again from there.
+    private func takeOwnName() -> Bool {
+        let old = Bundle.main.bundleURL
+        let new = old.deletingLastPathComponent().appendingPathComponent("Jet.app")
+        guard old.lastPathComponent == "Whir.app", ProcessInfo.processInfo.environment["WHIR_BACKGROUND"] == nil,
+              !old.path.contains("/AppTranslocation/"), !FileManager.default.fileExists(atPath: new.path),
+              (try? FileManager.default.moveItem(at: old, to: new)) != nil else { return false }
+        let again = Process()
+        again.executableURL = URL(fileURLWithPath: "/bin/sh")
+        again.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open \"$2\"", "sh", String(getpid()), new.path]
+        guard (try? again.run()) != nil else {
+            try? FileManager.default.moveItem(at: new, to: old)
+            return false
+        }
+        exit(0)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if takeOwnName() { return }
         buildMenu()
         Notifier.shared.onOpen = { [weak self] pane in
             guard let self else { return }
@@ -28,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "Whir"
+        window.title = "Jet"
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         // See-through for the glass. Doing this once the content is going in
@@ -149,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !Keeping.isOn, !programs.isEmpty else { return true }
         let alert = NSAlert()
         alert.messageText = "Update and stop what’s running?"
-        alert.informativeText = "Whir restarts to update, which stops \(programs.formatted())."
+        alert.informativeText = "Jet restarts to update, which stops \(programs.formatted())."
         alert.addButton(withTitle: "Update and Stop")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
@@ -184,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = "Keep your terminals running?"
         let shown = programs.count > 4 ? programs.prefix(3) + ["\(programs.count - 3) more"] : programs[...]
         alert.informativeText = "\(ListFormatter.localizedString(byJoining: Array(shown))) \(programs.count == 1 ? "is" : "are") still running. "
-            + "Keep them, and they carry on without Whir and are here when you open it again."
+            + "Keep them, and they carry on without Jet and are here when you open it again."
         alert.addButton(withTitle: "Keep Running")
         alert.addButton(withTitle: "Stop and Quit")
         alert.addButton(withTitle: "Cancel")
@@ -440,18 +459,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let main = NSMenu()
 
         let appItem = NSMenuItem()
-        let appMenu = NSMenu(title: "Whir")
-        appMenu.addItem(withTitle: "About Whir", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let appMenu = NSMenu(title: "Jet")
+        appMenu.addItem(withTitle: "About Jet", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         if Updates.shared.version != nil { add(appMenu, "Check for Updates…", #selector(checkForUpdates(_:)), "") }
         appMenu.addItem(.separator())
         add(appMenu, "Settings…", #selector(showSettings(_:)), ",")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Hide Whir", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Hide Jet", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
             .keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Whir", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit Jet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
 
@@ -559,7 +578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let helpItem = NSMenuItem()
         let helpMenu = NSMenu(title: "Help")
-        add(helpMenu, "Welcome to Whir", #selector(showWelcome(_:)), "")
+        add(helpMenu, "Welcome to Jet", #selector(showWelcome(_:)), "")
         helpItem.submenu = helpMenu
         main.addItem(helpItem)
         NSApp.helpMenu = helpMenu

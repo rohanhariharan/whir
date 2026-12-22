@@ -29,7 +29,7 @@ struct WelcomeSteps: View {
         .tint(Color(theme.cursor))
     }
 
-    /// The agents while they are the subject, and Whir itself otherwise.
+    /// The agents while they are the subject, and Jet itself otherwise.
     @ViewBuilder
     private var picture: some View {
         ZStack(alignment: .leading) {
@@ -64,7 +64,7 @@ struct WelcomeSteps: View {
             Button(model.step == .agents ? "Skip" : "Back") { if model.step == .agents { model.skip() } else { model.back() } }
                 .buttonStyle(StepButton(theme: theme))
             Spacer()
-            Button(model.step == .agents ? "Next" : "Start Using Whir") { model.next() }
+            Button(model.step == .agents ? "Next" : "Start Using Jet") { model.next() }
                 .buttonStyle(StepButton(theme: theme, isMain: true))
         }
     }
@@ -107,7 +107,7 @@ private struct AgentStep: View {
             StepText(
                 title: "Set up your agents",
                 detail: "Teach them to open panes, run things in the background and read what happens. "
-                    + "Whir types the request, and you press Return to send it.",
+                    + "Jet types the request, and you press Return to send it.",
                 theme: theme
             )
             if let rows = model.rows {

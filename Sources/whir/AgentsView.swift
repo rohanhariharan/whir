@@ -1,7 +1,7 @@
 import AppKit
 
 /// One agent for the Agents list: a terminal whose program says what it is up
-/// to, or is a coding agent Whir knows.
+/// to, or is a coding agent Jet knows.
 struct AgentInfo: Equatable {
     /// The pane it runs in.
     var id: String

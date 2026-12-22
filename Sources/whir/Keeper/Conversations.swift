@@ -4,7 +4,7 @@ import SQLite3
 /// A coding agent's conversation, written down while the agent runs, so that
 /// after the Mac restarts its pane can open it again where it was.
 ///
-/// Programs can report this themselves (OSC 7577), but none of the agents Whir
+/// Programs can report this themselves (OSC 7577), but none of the agents Jet
 /// knows do yet, so it is read from where each one keeps its own.
 struct Conversation: Codable, Equatable {
     var agent: String

@@ -106,6 +106,6 @@ struct Arguments {
     }
 
     private static func unknown(_ word: String) -> CommandError {
-        CommandError("didn't understand '\(word)'; see `whir help`", status: .usage)
+        CommandError("didn't understand '\(word)'; see `jet help`", status: .usage)
     }
 }

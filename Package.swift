@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "whir",
+    name: "jet",
     platforms: [.macOS(.v14)],
     targets: [
         .binaryTarget(
@@ -10,7 +10,7 @@ let package = Package(
             path: "Vendor/ghostty/zig-out/lib/ghostty-vt.xcframework"
         ),
         .executableTarget(
-            name: "whir",
+            name: "jet",
             dependencies: ["GhosttyVt"],
             path: "Sources/whir",
             resources: [.process("Resources")],

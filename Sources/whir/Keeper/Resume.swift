@@ -28,12 +28,12 @@ struct Resume: Codable, Equatable {
         let name = Keeping.newName()
         let path = Self.file(name, beside: Control.serverPath).path
         guard FileManager.default.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o600]) else { return nil }
-        return "whir resume \(name)"
+        return "jet resume \(name)"
     }
 
-    /// `whir resume <name>`: become that program. Returns only if it can't.
+    /// `jet resume <name>`: become that program. Returns only if it can't.
     static func run(_ name: String) -> String {
-        guard Keeping.isName(name) else { return "whir resume is for Whir's own use" }
+        guard Keeping.isName(name) else { return "jet resume is for Jet's own use" }
         let file = file(name, beside: Control.socketPath)
         guard let data = try? Data(contentsOf: file), let resume = try? JSONDecoder().decode(Resume.self, from: data) else {
             return "that has been opened already"

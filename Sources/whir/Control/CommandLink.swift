@@ -1,6 +1,6 @@
 import Foundation
 
-/// What shells in panes need from disk: `whir` on their path, whatever the app
+/// What shells in panes need from disk: `jet` on their path, whatever the app
 /// itself is called and wherever it is installed, and the startup files that
 /// let zsh, bash and fish say how each command ended.
 enum CommandLink {
@@ -8,7 +8,7 @@ enum CommandLink {
         URL(fileURLWithPath: Control.serverPath).deletingLastPathComponent().appendingPathComponent("bin", isDirectory: true)
     }
 
-    /// Where the startup files Whir gives shells live: zsh/.zshenv,
+    /// Where the startup files Jet gives shells live: zsh/.zshenv,
     /// bash/whir.bash and fish/whir.fish.
     static var startupFolder: URL { directory.deletingLastPathComponent() }
 
@@ -27,8 +27,11 @@ enum CommandLink {
         guard let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() else { return }
         let files = FileManager.default
         try? files.createDirectory(at: directory, withIntermediateDirectories: true)
-        let link = directory.appendingPathComponent("whir")
-        try? files.removeItem(at: link)
-        try? files.createSymbolicLink(at: link, withDestinationURL: executable)
+        // `whir` still works, for scripts and agents that learnt it.
+        for name in ["jet", "whir"] {
+            let link = directory.appendingPathComponent(name)
+            try? files.removeItem(at: link)
+            try? files.createSymbolicLink(at: link, withDestinationURL: executable)
+        }
     }
 }

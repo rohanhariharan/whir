@@ -179,7 +179,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     /// The row for boxes and tasks, above the footer, while there are any.
     private let runningRow: CGFloat = ChromeButton.size + 4
     private var hasRunningRow: Bool { !boxes.isEmpty || !tasks.isEmpty }
-    /// A newer Whir there is to get.
+    /// A newer Jet there is to get.
     var newVersion: String? {
         didSet {
             guard oldValue != newVersion else { return }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// `whir <command>`: send it to the app, print the answer, exit with its status.
+/// `jet <command>`: send it to the app, print the answer, exit with its status.
 enum Client {
     static func run(_ words: [String]) -> Int32 {
         var words = words
@@ -40,20 +40,20 @@ enum Client {
         let request = ControlRequest(
             arguments: words,
             directory: FileManager.default.currentDirectoryPath,
-            pane: ProcessInfo.processInfo.environment[Control.paneVariable],
+            pane: Control.value(Control.paneVariable),
             input: wantsInput ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) : nil
         )
         signal(SIGPIPE, SIG_IGN)
-        guard let fd = Control.connect(to: Control.socketPath) else { return fail("Whir isn't running", 1) }
+        guard let fd = Control.connect(to: Control.socketPath) else { return fail("Jet isn't running", 1) }
         defer { close(fd) }
         guard var line = try? JSONEncoder().encode(request) else { return 1 }
         line.append(0x0a)
-        guard Control.write(line, to: fd) else { return fail("Whir closed before answering", 1) }
+        guard Control.write(line, to: fd) else { return fail("Jet closed before answering", 1) }
         var rest = Data(), last: ControlResponse?
         while last == nil {
             guard let answer = Control.readLine(from: fd, limit: 256 * 1024 * 1024, rest: &rest),
                   let response = try? JSONDecoder().decode(ControlResponse.self, from: answer)
-            else { return fail("Whir closed before answering", 1) }
+            else { return fail("Jet closed before answering", 1) }
             guard response.more == true else { last = response; break }
             // Straight out, for whoever is at the other end of a pipe. They may
             // have heard enough.
@@ -134,16 +134,23 @@ enum Client {
     static let skillFolder = "~/.claude/skills"
 
     static func skillFile(in folder: String) -> URL {
-        URL(fileURLWithPath: (folder as NSString).expandingTildeInPath).appendingPathComponent("whir/SKILL.md")
+        URL(fileURLWithPath: (folder as NSString).expandingTildeInPath).appendingPathComponent("jet/SKILL.md")
     }
 
     static func installSkill(at file: URL) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try guide.write(to: file, atomically: true, encoding: .utf8)
+        // The one installed under the old name would say the same twice.
+        let old = file.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("whir")
+        let skill = old.appendingPathComponent("SKILL.md")
+        if let text = try? String(contentsOf: skill, encoding: .utf8), text.contains("\nname: whir\n"), text.contains("Whir") {
+            try? FileManager.default.removeItem(at: skill)
+            rmdir(old.path)
+        }
     }
 
     private static func skill(_ words: [String]) -> Int32 {
-        guard words.first == "install", words.count <= 2 else { return fail("say `whir skill install [folder]`", 2) }
+        guard words.first == "install", words.count <= 2 else { return fail("say `jet skill install [folder]`", 2) }
         let file = skillFile(in: words.dropFirst().first ?? skillFolder)
         do { try installSkill(at: file) } catch { return fail("could not write \(file.path): \(error.localizedDescription)", 1) }
         print(file.path)
@@ -151,10 +158,10 @@ enum Client {
     }
 
     static let help = """
-    whir                        start the app
-    whir <command> [--json]     control the one that is running
+    jet                        start the app
+    jet <command> [--json]     control the one that is running
 
-    Panes are called p1, p2 and so on. In a pane, $WHIR_PANE is its own name, and
+    Panes are called p1, p2 and so on. In a pane, $JET_PANE is its own name, and
     commands that can do without a pane use it.
 
       list                                  every workspace, session and pane
@@ -189,7 +196,7 @@ enum Client {
       worktree merge [branch]               into the branch it came from
       worktree remove <branch>              if nothing would be lost
             --discard
-      box                                   Linux VMs with one folder inside; see whir box help
+      box                                   Linux VMs with one folder inside; see jet box help
       screenshot [pane] [file.png]          prints where it was saved
       focus <pane>|left|right|up|down       move the keyboard
       focus waiting                         go to the next agent that needs an answer
@@ -197,14 +204,14 @@ enum Client {
       close [pane]
 
       browser open <address>                open a page beside this pane
-      browser <command>                     see `whir help browser`
+      browser <command>                     see `jet help browser`
 
       tab new|next|close     workspace new     sidebar     settings [page]
       version     doctor                    what is installed, and whether it all works
       guide                                 how an agent should use all this
       skill install [folder]                save that guide where Claude Code finds it
 
-    `whir help json` says what --json prints.
+    `jet help json` says what --json prints.
 
     Exit codes: 0 done, 1 failed, 2 not understood, 3 ran out of time.
     """
@@ -237,7 +244,7 @@ enum Client {
     """
 
     static let browserHelp = """
-    whir browser <command> [pane] ...
+    jet browser <command> [pane] ...
 
     The pane can be left out when one browser is open in this session. An element is
     a ref from `snapshot`, such as e4, or a CSS selector.

@@ -3,8 +3,8 @@ import Foundation
 
 /// Boxes: small Linux VMs, each with one folder from this Mac shared in at the
 /// same path. Each runs in a `whir-box` process of its own, which outlives the
-/// window as keepers do. To the rest of Whir a box is one more computer, reached
-/// over ssh with a key only Whir has, so panes, tmux, marks and tunnels work on
+/// window as keepers do. To the rest of Jet a box is one more computer, reached
+/// over ssh with a key only Jet has, so panes, tmux, marks and tunnels work on
 /// it as on any other.
 extension RemoteHost {
     /// The box it is, if it is one.
@@ -117,7 +117,7 @@ enum Boxes {
         guard ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0)) else {
             return "boxes need macOS 26 or later"
         }
-        return helper == nil ? "this Whir has no whir-box helper" : nil
+        return helper == nil ? "this Jet has no whir-box helper" : nil
         #else
         return "boxes need a Mac with Apple silicon"
         #endif
@@ -126,8 +126,8 @@ enum Boxes {
     /// The program a box runs in: in the app, or beside a build of it.
     static var helper: String? {
         if let given = ProcessInfo.processInfo.environment["WHIR_BOX_HELPER"] { return given }
-        // Where this program really is. Not how it was typed: in a pane `whir`
-        // is a bare name, found through a link in Whir's own folder.
+        // Where this program really is. Not how it was typed: in a pane `jet`
+        // is a bare name, found through a link in Jet's own folder.
         var size = UInt32(PATH_MAX)
         var buffer = [CChar](repeating: 0, count: Int(size))
         guard _NSGetExecutablePath(&buffer, &size) == 0, let real = realpath(buffer, nil) else { return nil }
@@ -135,7 +135,7 @@ enum Boxes {
         free(real)
         // Whir.app/Contents/MacOS/whir, beside Whir.app/Contents/Helpers.
         var candidates = [executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Helpers/whir-box")]
-        // A build of Whir: its Box package is a few folders up.
+        // A build of Jet: its Box package is a few folders up.
         var folder = executable.deletingLastPathComponent()
         for _ in 0..<6 {
             folder = folder.deletingLastPathComponent()
@@ -186,7 +186,7 @@ enum Boxes {
         )
     }
 
-    /// The ssh config for a box's panes. Only Whir's own: yours is never read.
+    /// The ssh config for a box's panes. Only Jet's own: yours is never read.
     static func sshConfig(for host: String) -> String? {
         guard host.hasPrefix(prefix) else { return nil }
         let file = folder(of: String(host.dropFirst(prefix.count))).appendingPathComponent("ssh/config")
@@ -205,7 +205,7 @@ enum Boxes {
     /// it is going, for the slow parts.
     static func start(_ name: String, folder: String, settings: Settings = Settings(), say: (String) -> Void) throws -> Box {
         if let reason = unavailable { throw CommandError(reason) }
-        guard let helper else { throw CommandError("this Whir has no whir-box helper") }
+        guard let helper else { throw CommandError("this Jet has no whir-box helper") }
         if let box = state(of: name) {
             guard box.folder == folder else { throw CommandError("box \(name) is running for \(box.folder)") }
             return box
@@ -273,7 +273,7 @@ enum Boxes {
     }
 
 
-    /// Whir's key into the box, and the box's own key, so ssh knows it is the
+    /// Jet's key into the box, and the box's own key, so ssh knows it is the
     /// right one without asking.
     private static func makeKeys(for name: String, in home: URL) throws {
         let ssh = home.appendingPathComponent("ssh"), run = home.appendingPathComponent("run")

@@ -166,7 +166,7 @@ extension TabHost {
     }
 
     private func delete(_ tree: Worktrees.Tree, seen: Worktrees.Standing, _ trees: Worktrees, in window: NSWindow) {
-        // A branch that was there before Whir is kept, so only files can go.
+        // A branch that was there before Jet is kept, so only files can go.
         let keepsBranch = !tree.isOurs && !tree.branch.isEmpty
         let lost = Worktrees.Standing(uncommitted: seen.uncommitted, ahead: keepsBranch ? 0 : seen.ahead, tip: seen.tip)
         let go = { [weak self] (discarding: Bool) in

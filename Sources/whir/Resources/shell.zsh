@@ -1,5 +1,5 @@
-# zsh reads this in a Whir pane where it would have read your .zshenv, so it
-# starts by reading that. All it adds is a note to Whir of where each command's
+# zsh reads this in a Jet pane where it would have read your .zshenv, so it
+# starts by reading that. All it adds is a note to Jet of where each command's
 # output starts and stops, how the command ended, and which folder you are in.
 if (( ${+WHIR_ZDOTDIR} )); then
   export ZDOTDIR=$WHIR_ZDOTDIR

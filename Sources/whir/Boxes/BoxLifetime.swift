@@ -1,7 +1,7 @@
 import Foundation
 
 /// Boxes that nothing uses stop after a while, as Settings says. In use means
-/// an ssh into it is open: a pane on it, `whir box ssh`, or a tunnel.
+/// an ssh into it is open: a pane on it, `jet box ssh`, or a tunnel.
 @MainActor
 final class BoxLifetime {
     static let shared = BoxLifetime()

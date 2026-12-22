@@ -121,7 +121,7 @@ extension CommandRunner {
         if let box = try arguments.option("--box") {
             guard Boxes.isName(box) else { throw CommandError("'\(box)' isn't a box name", status: .usage) }
             guard directory == nil else { throw CommandError("--cwd is a folder on this Mac, so it can't go with --box", status: .usage) }
-            guard Boxes.all().contains(box) else { throw CommandError("there is no box \(box); make one with whir box new \(box)") }
+            guard Boxes.all().contains(box) else { throw CommandError("there is no box \(box); make one with jet box new \(box)") }
             return Boxes.host(box)
         }
         guard let name = try arguments.option("--on") else { return nil }
@@ -198,7 +198,7 @@ extension CommandRunner {
         } else if let words = arguments.plainWords() {
             command = (words.map(TerminalView.quoted).joined(separator: " "), words.joined(separator: " "))
         } else {
-            try arguments.finish("put `--` before the command: whir bg -- npm run dev")
+            try arguments.finish("put `--` before the command: jet bg -- npm run dev")
         }
 
         guard let command else {
@@ -253,7 +253,7 @@ extension CommandRunner {
             let isAddress = BrowserView.url(from: name, directory: nil, searching: false).map { !$0.isFileURL } ?? false
             throw CommandError(
                 isAddress && !ReaderView.reads(file)
-                    ? "'\(name)' is a web address; use `whir browser open \(name)`" : "there is no file at \(file.path)"
+                    ? "'\(name)' is a web address; use `jet browser open \(name)`" : "there is no file at \(file.path)"
             )
         }
         var isFolder: ObjCBool = false
@@ -287,7 +287,7 @@ extension CommandRunner {
         let side: SplitNodeView.Axis? = arguments.flag("--down") ? .vertical : arguments.flag("--right") ? .horizontal : nil
         let base = arguments.next()
         try arguments.finish()
-        if let base, base.hasPrefix("-") { throw CommandError("didn't understand '\(base)'; see `whir help`", status: .usage) }
+        if let base, base.hasPrefix("-") { throw CommandError("didn't understand '\(base)'; see `jet help`", status: .usage) }
 
         // Checked first, so a mistake doesn't leave a pane behind.
         // Beside a pane on another computer, the project it is in over there.
@@ -320,7 +320,7 @@ extension CommandRunner {
         try arguments.finish()
         if let existing {
             guard let index = tabs.workspaces.firstIndex(where: { $0.id == existing || $0.name == existing }) else {
-                throw CommandError("there is no workspace \(existing); see `whir list`")
+                throw CommandError("there is no workspace \(existing); see `jet list`")
             }
             workspace = index
         } else if let named {
@@ -350,7 +350,7 @@ extension CommandRunner {
                 throw CommandError("there is no settings page '\(page)'; there is \(SettingsPage.allCases.map { $0.rawValue.lowercased() }.joined(separator: ", "))", status: .usage)
             }
             SettingsWindow.shared.show(page: found)
-        default: throw CommandError("didn't understand '\(action ?? name)'; see `whir help`", status: .usage)
+        default: throw CommandError("didn't understand '\(action ?? name)'; see `jet help`", status: .usage)
         }
         return Reply()
     }
@@ -359,7 +359,7 @@ extension CommandRunner {
 
     private func send(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
         guard let id = arguments.nextPane() else {
-            throw CommandError("say which pane: whir send p2 \"text\"", status: .usage)
+            throw CommandError("say which pane: jet send p2 \"text\"", status: .usage)
         }
         let terminal = try terminal(id)
         let enter = arguments.flag("--enter")
@@ -380,7 +380,7 @@ extension CommandRunner {
 
     private func key(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
         guard let id = arguments.nextPane() else {
-            throw CommandError("say which pane: whir key p2 ctrl-c", status: .usage)
+            throw CommandError("say which pane: jet key p2 ctrl-c", status: .usage)
         }
         let terminal = try terminal(id)
         var keys: [KeyName] = []
@@ -403,28 +403,28 @@ extension CommandRunner {
     }
 
     private func ready(_ terminal: TerminalView, _ call: Call) async throws {
-        if terminal.isCutOff { throw CommandError("not connected to \(terminal.host?.destination ?? ""); `whir key \(terminal.paneID ?? "p2") enter` connects again") }
+        if terminal.isCutOff { throw CommandError("not connected to \(terminal.host?.destination ?? ""); `jet key \(terminal.paneID ?? "p2") enter` connects again") }
         try await poll(every: 0.05, timeout: 8, call) { terminal.isReady && terminal.pending.isEmpty ? () : nil }
     }
 
     // MARK: - Reading
 
     private func read(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
-        guard let id = arguments.nextPane() else { throw CommandError("say which pane: whir read p2", status: .usage) }
+        guard let id = arguments.nextPane() else { throw CommandError("say which pane: jet read p2", status: .usage) }
         let panel = try place(id).panel
         let lines = try arguments.number("--lines").map { max(1, Int(min($0, 1e9))) }
         let all = arguments.flag("--all"), last = arguments.flag("--last")
         try arguments.finish()
         if last, all || lines != nil { throw CommandError("--last can't go with --lines or --all", status: .usage) }
         if let reader = panel.reader { throw CommandError("\(id) is a document; read the file itself: \(reader.file.path)") }
-        if panel.welcome != nil { throw CommandError("\(id) is Whir's welcome page; there is nothing to read") }
+        if panel.welcome != nil { throw CommandError("\(id) is Jet's welcome page; there is nothing to read") }
         if panel.project != nil { throw CommandError("\(id) is a project; use git itself to see what it shows") }
         guard let terminal = panel.terminal else {
-            throw CommandError("\(id) is a browser; use `whir browser snapshot \(id)` or `whir browser text \(id)`")
+            throw CommandError("\(id) is a browser; use `jet browser snapshot \(id)` or `jet browser text \(id)`")
         }
         if last {
             guard let output = terminal.ghostty?.lastOutput else {
-                throw CommandError("\(id) can't tell where its last command starts; use `whir read \(id) --lines 200`")
+                throw CommandError("\(id) can't tell where its last command starts; use `jet read \(id) --lines 200`")
             }
             var json: [String: Any] = ["pane": id, "text": output.text]
             if let line = output.mark.line { json["command"] = line }
@@ -454,10 +454,10 @@ extension CommandRunner {
 
     /// Where everything a task printed is, even one that is no longer listed.
     private func log(_ arguments: inout Arguments) throws -> Reply {
-        guard let id = arguments.nextPane() else { throw CommandError("say which task: whir log p2", status: .usage) }
+        guard let id = arguments.nextPane() else { throw CommandError("say which task: jet log p2", status: .usage) }
         try arguments.finish()
         let task = tabs.tasks.first { $0.panel.id == id }
-        if task == nil, tabs.find(pane: id) != nil { throw CommandError("\(id) isn't a background task; `whir read \(id) --all` has what it printed") }
+        if task == nil, tabs.find(pane: id) != nil { throw CommandError("\(id) isn't a background task; `jet read \(id) --all` has what it printed") }
         guard let path = task == nil ? TaskLog.latest(of: id) : task?.log, FileManager.default.fileExists(atPath: path) else {
             throw CommandError("there is no log for \(id)")
         }
@@ -468,11 +468,11 @@ extension CommandRunner {
     private func follow(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
         let lines = try arguments.number("--lines").map { Int(min($0, 1e6)) } ?? 10
         let timeout = try arguments.number("--timeout")
-        guard let id = arguments.nextPane() else { throw CommandError("say which pane: whir follow p2", status: .usage) }
+        guard let id = arguments.nextPane() else { throw CommandError("say which pane: jet follow p2", status: .usage) }
         try arguments.finish()
         let terminal = try terminal(id)
         guard terminal.ghostty?.isFullScreen != true else {
-            throw CommandError("\(id) is running a full-screen program, which has no lines to follow; use `whir read \(id)`")
+            throw CommandError("\(id) is running a full-screen program, which has no lines to follow; use `jet read \(id)`")
         }
 
         final class Feed { var output: PlainOutput; init(_ output: PlainOutput) { self.output = output } }
@@ -559,8 +559,8 @@ extension CommandRunner {
             throw CommandError("wait for one thing at a time: --text, --quiet or --exit", status: .usage)
         }
         if ids.isEmpty {
-            guard any else { throw CommandError("say which pane: whir wait p2", status: .usage) }
-            guard text == nil, quiet == nil, !exit else { throw CommandError("say which panes to watch for that: whir wait --any p2 p3", status: .usage) }
+            guard any else { throw CommandError("say which pane: jet wait p2", status: .usage) }
+            guard text == nil, quiet == nil, !exit else { throw CommandError("say which panes to watch for that: jet wait --any p2 p3", status: .usage) }
             return try await waitForOwn(timeout, call)
         }
         guard any || ids.count == 1 else { throw CommandError("add --any to wait for the first of several", status: .usage) }
@@ -570,7 +570,7 @@ extension CommandRunner {
                 throw CommandError("\(id) is a \(panel.kind); there is nothing to wait for")
             }
             guard panel.browser == nil || exit else {
-                throw CommandError("\(id) is a browser; use `whir browser wait \(id)`")
+                throw CommandError("\(id) is a browser; use `jet browser wait \(id)`")
             }
         }
 
@@ -598,7 +598,7 @@ extension CommandRunner {
     /// The next of the caller's own tasks to end or ask something, each once, so
     /// calling it again and again goes through all of them.
     private func waitForOwn(_ timeout: TimeInterval, _ call: Call) async throws -> Reply {
-        guard let caller = call.request.pane else { throw CommandError("say which panes: whir wait --any p2 p3", status: .usage) }
+        guard let caller = call.request.pane else { throw CommandError("say which panes: jet wait --any p2 p3", status: .usage) }
         var since: [String: Date] = [:]
         return try await poll(timeout: timeout, call) { () -> Reply? in
             // Told to nobody, it would be lost.
@@ -622,7 +622,7 @@ extension CommandRunner {
         }
     }
 
-    /// For `whir version` and `whir doctor`.
+    /// For `jet version` and `jet doctor`.
     private func status() -> Reply {
         var json = Client.version
         json["pid"] = Int(getpid())
@@ -667,7 +667,7 @@ extension CommandRunner {
         case "waiting":
             guard let panel = tabs.revealWaiting() else { throw CommandError("no agent is waiting") }
             return Reply(text: panel.id, json: ["pane": panel.id])
-        default: throw CommandError("there is no pane '\(word)'; see `whir list`", status: .usage)
+        default: throw CommandError("there is no pane '\(word)'; see `jet list`", status: .usage)
         }
         return Reply()
     }
@@ -687,7 +687,7 @@ extension CommandRunner {
 
     private func close(_ arguments: inout Arguments, _ call: Call) throws -> Reply {
         let place = try arguments.nextPane().map(place) ?? here(call)
-        if let word = arguments.next(), word != "panel" { throw CommandError("there is no pane '\(word)'; see `whir list`", status: .usage) }
+        if let word = arguments.next(), word != "panel" { throw CommandError("there is no pane '\(word)'; see `jet list`", status: .usage) }
         try arguments.finish()
         if let task = tabs.task(of: place.panel) {
             tabs.end(task)

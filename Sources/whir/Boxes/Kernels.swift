@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// The Linux kernels boxes can start with. A few small ones Whir knows, each
+/// The Linux kernels boxes can start with. A few small ones Jet knows, each
 /// checked against the checksum it was tested with, and any file of your own.
 /// Each box keeps the kernel it was made with; new boxes get the default.
 enum Kernels {
@@ -91,7 +91,7 @@ enum Kernels {
     static func ensure(_ id: String, progress: (String) -> Void) throws -> URL {
         moveOldKernel()
         if isInstalled(id) { return file(id) }
-        guard let known = known.first(where: { $0.id == id }) else { throw CommandError("there is no kernel \(id); see whir box kernels") }
+        guard let known = known.first(where: { $0.id == id }) else { throw CommandError("there is no kernel \(id); see jet box kernels") }
         progress("Getting \(known.name) (Linux \(known.linux)) for boxes, once.")
         try download(known, progress: { _ in })
         return file(id)

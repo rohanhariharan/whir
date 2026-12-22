@@ -1,7 +1,7 @@
 import AppKit
 import CryptoKit
 
-/// Puts a newer Whir in place of this one. Only one that was signed with the
+/// Puts a newer Jet in place of this one. Only one that was signed with the
 /// key whose other half is in this app's Info.plist: whoever could change the
 /// website still couldn't put anything on your Mac. Without that key, updates
 /// are downloaded by hand.
@@ -37,7 +37,7 @@ final class Updater: ObservableObject {
             Data((["whir-changes", version, date] + changes).joined(separator: "\n").utf8)
         }
 
-        /// What is new, if it is what Whir's maker wrote.
+        /// What is new, if it is what Jet's maker wrote.
         var signedChanges: Changes? {
             guard let changes, !changes.isEmpty, let key = Updater.key,
                   let signature = changesSignature.flatMap({ Data(base64Encoded: $0) }),
@@ -97,7 +97,7 @@ final class Updater: ObservableObject {
         stage = .downloading(0)
         Task {
             do {
-                guard let key = Self.key, Self.isGenuine(release, key) else { throw Problem("This update isn’t signed by Whir’s maker, so it wasn’t installed.") }
+                guard let key = Self.key, Self.isGenuine(release, key) else { throw Problem("This update isn’t signed by Jet’s maker, so it wasn’t installed.") }
                 let address = URL(string: "https://ptype.app/downloads/whir-\(release.version)-macos-universal.zip")!
                 let zip = try await download(address)
                 defer { try? FileManager.default.removeItem(at: zip) }
@@ -119,7 +119,7 @@ final class Updater: ObservableObject {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         var request = URLRequest(url: address)
-        request.setValue("Whir", forHTTPHeaderField: "User-Agent")
+        request.setValue("Jet", forHTTPHeaderField: "User-Agent")
         request.setValue("en", forHTTPHeaderField: "Accept-Language")
         let progress = Progress { [weak self] done in Task { @MainActor in if case .downloading = self?.stage { self?.stage = .downloading(done) } } }
         let session = URLSession(configuration: configuration, delegate: progress, delegateQueue: nil)
@@ -154,10 +154,13 @@ final class Updater: ObservableObject {
         let folder = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: app, create: true)
         defer { try? files.removeItem(at: folder) }
         try run("/usr/bin/ditto", "-x", "-k", zip.path, folder.path)
-        let new = folder.appendingPathComponent("Whir.app")
+        // Updates still come wrapped as Whir.app, which is all that copies from
+        // before the new name will take.
+        let new = ["Jet.app", "Whir.app"].map { folder.appendingPathComponent($0) }.first { files.fileExists(atPath: $0.path) }
+            ?? folder.appendingPathComponent("Whir.app")
         let info = NSDictionary(contentsOf: new.appendingPathComponent("Contents/Info.plist"))
         guard info?["CFBundleIdentifier"] as? String == identifier, info?["CFBundleShortVersionString"] as? String == release.version else {
-            throw Problem("The download isn’t Whir \(release.version), so it wasn’t installed.")
+            throw Problem("The download isn’t Jet \(release.version), so it wasn’t installed.")
         }
         try run("/usr/bin/codesign", "--verify", "--deep", "--strict", new.path)
         _ = try files.replaceItemAt(app, withItemAt: new)

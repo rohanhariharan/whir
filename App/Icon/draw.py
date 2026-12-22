@@ -1,95 +1,71 @@
 #!/usr/bin/env python3
-"""Draws Whir's icon as an Icon Composer document: four trapezoids around a point.
+"""Draws Jet's icon as an Icon Composer document: a jet climbing, with a block
+cursor for its exhaust, over soft splotches of a horizon at dusk.
 
-The wheel is white on the gradient, and in colour on black when macOS shows dark
-icons. Clear and tinted icons get a wheel of glass. Run Scripts/build-icon.sh,
-which calls this.
-"""
-import json
-import math
-import os
-
+The jet is white on the splotches, in colour on black when macOS shows dark
+icons, and glass in the clear and tinted styles. Run Scripts/build-icon.sh,
+which calls this."""
+import json, os, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__))
-# Orange to blue.
-COLORS = ["#e83500", "#ff8722", "#eecb7a", "#a1e8d4", "#40ceef", "#0a8ac5"]
-# The same, with a deeper middle that white can be seen on.
-TILE = ["#e83500", "#ff7d1a", "#f0ad4a", "#5fc9b8", "#2bb9e0", "#0a7fb8"]
-TURN = 20         # degrees the wheel is tilted, so that it looks caught turning
-LONG, WIDE, SLANT = 352, 290, 168
-ROUND, GAP = 31, 8
+ASSETS = os.path.join(HERE, "Jet.icon", "Assets")
+
+HORIZON = ("#101a3a", [("#2457c5", 520, 480, 620, 1), ("#ff6a3d", 180, 920, 520, .95), ("#ffb35c", 660, 960, 420, .9), ("#0a0d20", 850, 120, 520, .9)])
+# The same places, bright enough to be seen as a shape on black.
+LIT = ("#6f8dff", [("#4c9bff", 520, 420, 560, 1), ("#ff6a3d", 200, 800, 520, 1), ("#ffc06a", 660, 860, 420, 1), ("#a9d4ff", 780, 200, 480, .9)])
+
+JET = ('<g transform="translate(512 512) scale(1.1) translate(-512 -516)">'
+       '<polygon points="512,196 556,290 560,412 790,588 790,626 560,566 552,646 512,630 472,646 464,566 234,626 234,588 464,412 468,290" '
+       'fill="#fff" stroke="#fff" stroke-width="40" stroke-linejoin="round"/>'
+       '<rect x="468" y="696" width="88" height="140" rx="12" fill="#fff"/></g>')
 
 
-def blade():
-    """One blade, pulled in by the radius that a round stroke gives back."""
-    corners = [(0, 0), (WIDE, SLANT), (WIDE, LONG), (0, LONG)]
-    inset, edges = GAP / 2 + ROUND, []
-    for (ax, ay), (bx, by) in zip(corners, corners[1:] + corners[:1]):
-        size = math.hypot(bx - ax, by - ay)
-        edges.append((ax - (by - ay) / size * inset, ay + (bx - ax) / size * inset, bx - ax, by - ay))
-    points = []
-    for (ax, ay, adx, ady), (bx, by, bdx, bdy) in zip(edges[-1:] + edges, edges):
-        along = ((bx - ax) * bdy - (by - ay) * bdx) / (adx * bdy - ady * bdx)
-        points.append((ax + adx * along, ay + ady * along))
-    return points
+def svg(defs, body):
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs>{defs}</defs>{body}</svg>\n'
 
 
-def polygon(quarter, paint):
-    turn = math.radians(TURN + quarter * 90)
-    points = " ".join(
-        f"{512 + x * math.cos(turn) + y * math.sin(turn):.1f},{512 + x * math.sin(turn) - y * math.cos(turn):.1f}" for x, y in blade()
-    )
-    return f'<polygon points="{points}" fill="{paint}" stroke="{paint}" stroke-width="{2 * ROUND}" stroke-linejoin="round"/>'
-
-
-def svg(body, top=None, bottom=None, colors=COLORS):
-    stops = "".join(f'<stop offset="{i / (len(colors) - 1):.2f}" stop-color="{c}"/>' for i, c in enumerate(colors))
-    defs = "" if top is None else (
-        f'<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="512" y1="{top}" x2="512" y2="{bottom}">{stops}</linearGradient></defs>'
-    )
-    return f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">{defs}{body}</svg>\n'
-
-
-def wheel(paint):
-    return "".join(polygon(quarter, paint) for quarter in range(4))
+def splotches(mix):
+    base, spots = mix
+    square = '<rect width="1024" height="1024" fill="{}"/>'
+    defs, body = "", square.format(base)
+    for i, (colour, x, y, reach, strength) in enumerate(spots):
+        # Places were set on the drafts' tile, which had a margin around it.
+        x, y, reach = (x - 100) * 1024 / 824, (y - 100) * 1024 / 824, reach * 1024 / 824
+        stops = "".join(f'<stop offset="{o}" stop-color="{colour}" stop-opacity="{strength * a:.3f}"/>'
+                        for o, a in [(0, 1), (.2, .9), (.4, .66), (.6, .36), (.8, .12), (1, 0)])
+        defs += f'<radialGradient id="s{i}" gradientUnits="userSpaceOnUse" cx="{x:.0f}" cy="{y:.0f}" r="{reach:.0f}">{stops}</radialGradient>'
+        body += square.format(f"url(#s{i})")
+    return svg(defs, body)
 
 
 def look(default, dark, tinted):
-    """A value for each of the styles macOS has. Clear icons use the tinted one."""
     return [{"value": default}, {"appearance": "dark", "value": dark}, {"appearance": "tinted", "value": tinted}]
 
 
-def group(name, hidden, glass):
+def group(name, image, hidden, glass):
     return {
         "name": name,
-        "layers": [{"image-name": name + ".svg", "name": name, "glass": glass, "hidden-specializations": look(*hidden)}],
+        "layers": [{"image-name": image, "name": name, "glass": glass, "hidden-specializations": look(*hidden)}],
         "shadow": {"kind": "neutral", "opacity": 0.5},
         "specular": True,
         "translucency": {"enabled": glass, "value": 0.5},
     }
 
 
-BLACK = {"solid": "srgb:0.00000,0.00000,0.00000,1.00000"}
-pictures = {
-    "white": svg(wheel("#ffffff")),
-    "color": svg(wheel("url(#g)"), 170, 854),
-    "glass": svg(wheel("#ffffff")),
-    "sky": svg('<rect width="1024" height="1024" fill="url(#g)"/>', 0, 1024, TILE),
-}
-folder = os.path.join(HERE, "Whir.icon")
-os.makedirs(os.path.join(folder, "Assets"), exist_ok=True)
-for name, content in pictures.items():
-    with open(os.path.join(folder, "Assets", name + ".svg"), "w") as file:
+os.makedirs(ASSETS, exist_ok=True)
+for name, content in {"white": svg("", JET), "sky": splotches(HORIZON), "lit": splotches(LIT)}.items():
+    with open(os.path.join(ASSETS, name + ".svg"), "w") as file:
         file.write(content)
-with open(os.path.join(folder, "icon.json"), "w") as file:
+# Splotches as pixels, so every renderer draws the same blur.
+subprocess.run(["swift", os.path.join(HERE, "layers.swift"), ASSETS], check=True)
+BLACK = {"solid": "srgb:0.00000,0.00000,0.00000,1.00000"}
+with open(os.path.join(HERE, "Jet.icon", "icon.json"), "w") as file:
     json.dump({
         "fill-specializations": look(BLACK, BLACK, "automatic"),
-        # From the front to the back. Glass would dull the colours, so only the
-        # clear icon's wheel is made of it.
         "groups": [
-            group("white", (False, True, True), False),
-            group("color", (True, False, True), False),
-            group("glass", (True, True, False), True),
-            group("sky", (False, True, True), False),
+            group("white", "white.svg", (False, True, True), False),
+            group("color", "color.png", (True, False, True), False),
+            group("glass", "white.svg", (True, True, False), True),
+            group("sky", "sky.png", (False, True, True), False),
         ],
         "supported-platforms": {"squares": ["macOS"]},
     }, file, indent=2)

@@ -33,7 +33,7 @@ enum Shells {
 
     static func name(of shell: String) -> String { (shell as NSString).lastPathComponent }
 
-    /// How to start a shell on this Mac. Ones Whir knows are told to mark their
+    /// How to start a shell on this Mac. Ones Jet knows are told to mark their
     /// commands; any other just starts as a login shell.
     static func startup(for shell: String) -> (arguments: [String]?, environment: [String: String], marks: Bool) {
         let folder = CommandLink.startupFolder

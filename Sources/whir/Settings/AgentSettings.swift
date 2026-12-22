@@ -21,8 +21,8 @@ struct AgentSettings: View {
             Section {
                 Toggle(isOn: $allowsControl) {
                     SettingLabel(
-                        title: "Let programs control Whir",
-                        detail: "Agents can open, read and type into any pane, and use pages you are signed in to in Whir’s browser."
+                        title: "Let programs control Jet",
+                        detail: "Agents can open, read and type into any pane, and use pages you are signed in to in Jet’s browser."
                     )
                 }
                 .onChange(of: allowsControl) { _, value in Preferences.allowsControl = value }
@@ -38,11 +38,11 @@ struct AgentSettings: View {
                 } label: {
                     SettingLabel(
                         title: "Guide for Claude Code and OpenCode",
-                        detail: "Teaches them the whir command. Saved in ~/.claude/skills."
+                        detail: "Teaches them the jet command. Saved in ~/.claude/skills."
                     )
                 }
             } footer: {
-                Text("For any other agent, ask it to run `whir guide`.")
+                Text("For any other agent, ask it to run `jet guide`.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

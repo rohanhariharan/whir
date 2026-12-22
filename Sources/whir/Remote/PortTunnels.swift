@@ -3,7 +3,7 @@ import Foundation
 /// A server on another computer, reached from here: `localhost:3000` printed in
 /// a pane over there opens here through ssh, as though it ran on this Mac.
 ///
-/// One tunnel for each computer and port, kept while Whir runs. The port here is
+/// One tunnel for each computer and port, kept while Jet runs. The port here is
 /// the same one where it is free, so the page's own links and sockets still work.
 /// ssh hands a tunnel to the connection a computer's panes already share and
 /// goes, so a tunnel is there as long as its port here answers.
@@ -39,7 +39,7 @@ enum PortTunnels {
 
         let local = isFree(port) ? port : freePort()
         guard let local, let arguments = host.arguments(forwarding: port, to: local) else {
-            throw CommandError("Whir couldn't find a free port here for \(host.name)'s port \(port)")
+            throw CommandError("Jet couldn't find a free port here for \(host.name)'s port \(port)")
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: RemoteHost.program)
@@ -62,10 +62,10 @@ enum PortTunnels {
         if process.isRunning { process.terminate() }
         let said = String(decoding: error.fileHandleForReading.availableData, as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        throw CommandError(said.isEmpty ? "\(host.name) didn't let Whir reach its port \(port)" : said)
+        throw CommandError(said.isEmpty ? "\(host.name) didn't let Jet reach its port \(port)" : said)
     }
 
-    /// Ended with Whir.
+    /// Ended with Jet.
     static func closeAll() {
         for (key, tunnel) in tunnels {
             guard let arguments = tunnel.host.arguments(cancelling: key.port, to: tunnel.port) else { continue }

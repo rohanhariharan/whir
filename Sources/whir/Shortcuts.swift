@@ -1,6 +1,6 @@
 import AppKit
 
-/// The keys for what is in Whir's menus, and the ones you chose instead.
+/// The keys for what is in Jet's menus, and the ones you chose instead.
 @MainActor
 enum Shortcuts {
     struct Keys: Equatable {
@@ -59,7 +59,7 @@ enum Shortcuts {
         (menu?.items ?? []).flatMap { $0.submenu.map(all) ?? [$0] }
     }
 
-    /// One of Whir's own, with one thing it does. The numbers for sessions go
+    /// One of Jet's own, with one thing it does. The numbers for sessions go
     /// together, and the system's own stay as people know them.
     static func canChange(_ item: NSMenuItem) -> Bool {
         item.target is AppDelegate && item.action != #selector(AppDelegate.goToSession(_:)) && !item.isHidden

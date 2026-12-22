@@ -47,7 +47,7 @@ extension BrowserView {
     @discardableResult
     func call(_ function: String, _ arguments: Any...) async throws -> Any? {
         if let failure { throw CommandError(failure.replacingOccurrences(of: "\n", with: " ")) }
-        guard web.url != nil else { throw CommandError("nothing is open in this browser yet; use `whir browser goto`") }
+        guard web.url != nil else { throw CommandError("nothing is open in this browser yet; use `jet browser goto`") }
         return try await script(
             "return globalThis.whir.\(function)(...values)", ["values": arguments], in: Self.world, timeout: 15
         )

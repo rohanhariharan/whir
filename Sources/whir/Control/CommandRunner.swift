@@ -21,7 +21,7 @@ final class CommandRunner {
         Task { @MainActor in
             do {
                 guard Preferences.allowsControl else {
-                    throw CommandError("commands are turned off in Whir's settings, under Agents")
+                    throw CommandError("commands are turned off in Jet's settings, under Agents")
                 }
                 let reply = try await run(request, client)
                 var response = ControlResponse(text: reply.text, note: reply.note)
@@ -48,7 +48,7 @@ final class CommandRunner {
         if name == "worktree" { return try await worktree(&arguments, call) }
         if let reply = try await pane(name, &arguments, call) { return reply }
         if let text = try await develop?(request.arguments, request) { return Reply(text: text) }
-        throw CommandError("no command called '\(name)'; see `whir help`", status: .usage)
+        throw CommandError("no command called '\(name)'; see `jet help`", status: .usage)
     }
 
     struct Call {
@@ -71,7 +71,7 @@ final class CommandRunner {
     typealias Place = (session: Session, panel: PanelView)
 
     func place(_ id: String) throws -> Place {
-        guard let found = tabs.find(pane: id) else { throw CommandError("there is no pane \(id); see `whir list`") }
+        guard let found = tabs.find(pane: id) else { throw CommandError("there is no pane \(id); see `jet list`") }
         return found
     }
 
@@ -79,7 +79,7 @@ final class CommandRunner {
     /// came from somewhere else.
     func here(_ call: Call) throws -> Place {
         if let id = call.request.pane, let found = tabs.find(pane: id) { return found }
-        guard let session = tabs.current, let panel = session.focused else { throw CommandError("no pane is open; `whir new` opens one") }
+        guard let session = tabs.current, let panel = session.focused else { throw CommandError("no pane is open; `jet new` opens one") }
         return (session, panel)
     }
 
@@ -87,14 +87,14 @@ final class CommandRunner {
     /// for one it is whatever is on screen.
     func stage(_ place: Place) throws -> Place {
         guard tabs.place(of: place.session) == nil, place.session !== tabs.dropped else { return place }
-        guard let session = tabs.current, let panel = session.focused else { throw CommandError("no pane is open; `whir new` opens one") }
+        guard let session = tabs.current, let panel = session.focused else { throw CommandError("no pane is open; `jet new` opens one") }
         return (session, panel)
     }
 
     func terminal(_ id: String) throws -> TerminalView {
         guard let terminal = try place(id).panel.terminal else {
             let kind = try place(id).panel.kind
-            throw kind == "browser" ? CommandError("\(id) is a browser; use `whir browser` with it")
+            throw kind == "browser" ? CommandError("\(id) is a browser; use `jet browser` with it")
                 : CommandError("\(id) is a \(kind), which can't be typed in")
         }
         return terminal

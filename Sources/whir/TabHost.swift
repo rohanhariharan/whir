@@ -32,7 +32,7 @@ final class TabHost: NSView {
     private(set) var activeWorkspace = 0
     /// Commands running out of sight: see BackgroundTasks.
     var tasks: [BackgroundTask] = []
-    /// Endings whose tasks made way before `whir wait --any` could tell.
+    /// Endings whose tasks made way before `jet wait --any` could tell.
     var untold: [(starter: String, ending: BackgroundTask.Ending)] = []
     private var sidebarVisible = true
     /// When each pane's programs last asked for a notification, so one can't
@@ -141,7 +141,7 @@ final class TabHost: NSView {
         }
 
         if let before { goBack(to: before) } else {
-            workspaces = [Workspace(name: "whir")]
+            workspaces = [Workspace(name: "jet")]
             if welcome { showWelcome() } else { addSession() }
         }
 
@@ -296,7 +296,7 @@ final class TabHost: NSView {
             if open == nil { shelve(task) }
         }
         if workspaces.isEmpty {
-            workspaces = [Workspace(name: "whir")]
+            workspaces = [Workspace(name: "jet")]
             addSession()
         }
         for session in workspaces.flatMap(\.sessions) {
@@ -460,7 +460,7 @@ final class TabHost: NSView {
     }
 
     /// Every agent in the window: a program that reports its state, or a
-    /// coding agent Whir knows.
+    /// coding agent Jet knows.
     var agents: [AgentInfo] {
         let sessions = workspaces.flatMap(\.sessions) + tasks.compactMap(\.shelf)
         return sessions.flatMap { $0.allPanels() }.compactMap { panel -> AgentInfo? in
@@ -719,7 +719,7 @@ final class TabHost: NSView {
         }
     }
 
-    /// An agent has news while you are in another app. In Whir, the sidebar
+    /// An agent has news while you are in another app. In Jet, the sidebar
     /// says it already.
     private func notify(of event: AgentEvent, from terminal: TerminalView, message: String) {
         guard !NSApp.isActive, let pane = terminal.paneID else { return }
@@ -774,7 +774,7 @@ final class TabHost: NSView {
         return session
     }
 
-    /// As Whir quits and the rest stays: a shell nobody is using isn't kept.
+    /// As Jet quits and the rest stays: a shell nobody is using isn't kept.
     func endIdleDrop() {
         guard let session = dropped, session.allPanels().compactMap(\.terminal).allSatisfy({ $0.session.foregroundProgram() == nil && $0.session.backgroundPrograms().isEmpty }) else { return }
         dropped = nil

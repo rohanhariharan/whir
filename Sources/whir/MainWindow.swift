@@ -2,7 +2,7 @@ import AppKit
 
 /// A page that focuses one of its own fields, by itself or because an agent
 /// clicked there, makes WebKit ask for the keyboard, even while you are typing
-/// somewhere else. Here it gets it only if you click in the page or Whir hands
+/// somewhere else. Here it gets it only if you click in the page or Jet hands
 /// it over.
 final class MainWindow: NSWindow {
     fileprivate var isGivingKeyboard = false

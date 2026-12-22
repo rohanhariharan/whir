@@ -469,7 +469,7 @@ def restart():
 
     # A packaged copy keeps its settings under its bundle's name. Whatever was
     # set there is put back.
-    domain = "dev.ptype.whir" if ".app/Contents/MacOS/" in WHIR else "whir"
+    domain = "dev.ptype.whir" if ".app/Contents/MacOS/" in WHIR else "jet"
     was = subprocess.run(["defaults", "read", domain, "whir.reopensAgents"], capture_output=True, text=True)
     subprocess.run(["defaults", "write", domain, "whir.reopensAgents", "-bool", "false"])
     try:

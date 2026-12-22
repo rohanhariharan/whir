@@ -2,7 +2,7 @@ import AppKit
 
 extension CommandRunner {
     func browser(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
-        let name = try arguments.next("browser command; see `whir help browser`")
+        let name = try arguments.next("browser command; see `jet help browser`")
         if name == "open" { return try await open(&arguments, call) }
 
         let (id, browser) = try target(&arguments, call)
@@ -112,7 +112,7 @@ extension CommandRunner {
             return try await report(id, browser, asked: [], accepted: false, snapshot: wantsSnapshot)
 
         default:
-            throw CommandError("no browser command called '\(name)'; see `whir help browser`", status: .usage)
+            throw CommandError("no browser command called '\(name)'; see `jet help browser`", status: .usage)
         }
     }
 
@@ -126,7 +126,7 @@ extension CommandRunner {
         }
         let nearby = try stage(here(call)).session.allPanels().filter { $0.browser != nil }
         guard let only = nearby.first, let browser = only.browser else {
-            throw CommandError("no browser is open here; start one with `whir browser open`")
+            throw CommandError("no browser is open here; start one with `jet browser open`")
         }
         guard nearby.count == 1 else {
             throw CommandError("say which browser: \(nearby.map(\.id).joined(separator: ", "))", status: .usage)

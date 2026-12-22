@@ -491,7 +491,7 @@ final class MetalSurface {
         let width = Float(bounds.width * scale)
         let height = Float(bounds.height * scale)
         build(snapshot: snapshot, theme: theme, metrics: metrics, hasKeyboard: hasKeyboard)
-        present(width: width, height: height, pane: theme.pane.simd, drawable: drawable)
+        present(width: width, height: height, pane: snapshot.pane ?? theme.pane.simd, drawable: drawable)
     }
 
     private func build(snapshot: GridSnapshot, theme: Theme, metrics: Metrics, hasKeyboard: Bool) {
@@ -517,9 +517,9 @@ final class MetalSurface {
         }
 
         let white = atlas.whiteUV
-        let ink = theme.ink.simd
-        let pane = theme.pane.simd
-        let accent = theme.cursor.simd
+        let ink = snapshot.ink ?? theme.ink.simd
+        let pane = snapshot.pane ?? theme.pane.simd
+        let accent = snapshot.accent ?? theme.cursor.simd
         let selection = theme.selection.simd
         let match = theme.match.simd
         let currentMatch = theme.currentMatch.simd
@@ -838,7 +838,7 @@ final class MetalSurface {
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
-        pass.colorAttachments[0].clearColor = theme.pane.simd.mtlClearColor
+        pass.colorAttachments[0].clearColor = (snapshot.pane ?? theme.pane.simd).mtlClearColor
 
         build(snapshot: snapshot, theme: theme, metrics: metrics, hasKeyboard: hasKeyboard)
         guard !floats.isEmpty || !images.isEmpty,

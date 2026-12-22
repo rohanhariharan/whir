@@ -4,7 +4,7 @@ import AppKit
 enum Preferences {
     private static let defaults = appDefaults
 
-    /// The app's own. `whir` typed in a pane runs from a link, outside the app,
+    /// The app's own. `jet` typed in a pane runs from a link, outside the app,
     /// and would otherwise read a set of its own that Settings never writes.
     static let appDefaults: UserDefaults = {
         guard Bundle.main.bundleIdentifier == nil else { return .standard }
@@ -42,7 +42,7 @@ enum Preferences {
         set { defaults.set(newValue, forKey: welcomedKey) }
     }
 
-    /// Whether this is somebody's first time. Whoever has used Whir before the
+    /// Whether this is somebody's first time. Whoever has used Jet before the
     /// welcome existed has left some setting behind, and doesn't need one.
     /// Asked before anything else is saved, and remembered: quitting halfway
     /// brings the welcome back.
@@ -66,7 +66,7 @@ enum Preferences {
         set { defaults.set(newValue.rawValue, forKey: openerKey) }
     }
 
-    /// What becomes of terminals when Whir quits.
+    /// What becomes of terminals when Jet quits.
     enum Quitting: String, CaseIterable {
         case ask, keep, stop
     }
@@ -123,7 +123,7 @@ enum Preferences {
         set { defaults.set(newValue, forKey: "whir.boxes.idleMinutes") }
     }
 
-    /// The kernel new boxes start with. Nil for Whir's choice.
+    /// The kernel new boxes start with. Nil for Jet's choice.
     static var boxKernel: String? {
         get { defaults.string(forKey: "whir.boxes.kernel") }
         set { defaults.set(newValue, forKey: "whir.boxes.kernel") }
@@ -146,7 +146,7 @@ enum Preferences {
         set { defaults.set(newValue, forKey: "whir.boxes.signIns") }
     }
 
-    /// Quitting Whir stops every box, rather than leaving them running.
+    /// Quitting Jet stops every box, rather than leaving them running.
     static var stopsBoxesOnQuit: Bool {
         get { defaults.bool(forKey: "whir.boxes.stopOnQuit") }
         set { defaults.set(newValue, forKey: "whir.boxes.stopOnQuit") }
@@ -235,7 +235,7 @@ enum Preferences {
     /// A little more than the font asks for: dense output stays readable.
     static let defaultLineSpacing = 1.1
 
-    /// The font family, or nil for the one Whir comes with.
+    /// The font family, or nil for the one Jet comes with.
     static var textFamily: String? {
         get { defaults.string(forKey: familyKey) }
         set { set(newValue, familyKey) }

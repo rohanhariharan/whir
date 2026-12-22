@@ -1,28 +1,28 @@
 import Darwin
 import Foundation
 
-/// `whir box …`. It runs here, in the command, and needs no window: a box is a
+/// `jet box …`. It runs here, in the command, and needs no window: a box is a
 /// program of its own.
 enum BoxCommand {
     static let help = """
-    whir box                               the boxes there are, and which are running
-    whir box new [name] [--folder dir]     a Linux VM with that folder inside, at the same
+    jet box                               the boxes there are, and which are running
+    jet box new [name] [--folder dir]     a Linux VM with that folder inside, at the same
                                            path; by default the folder you are in
           --cpus n  --memory mb            as Settings says unless you say: 4 and 2048
-          --kernel id                      which Linux kernel; see whir box kernels
-    whir box start <name>                  start one again, with the folder it had
-    whir box stop <name>                   its disk stays, for next time
-    whir box rm <name>                     stop it and throw away its disk; the folder stays
-    whir box ssh <name> [-- command]       a shell in it, or run one command
-    whir split --box <name> [-- command]   a pane in it
-    whir worktree new <branch> --box [-- command]
+          --kernel id                      which Linux kernel; see jet box kernels
+    jet box start <name>                  start one again, with the folder it had
+    jet box stop <name>                   its disk stays, for next time
+    jet box rm <name>                     stop it and throw away its disk; the folder stays
+    jet box ssh <name> [-- command]       a shell in it, or run one command
+    jet split --box <name> [-- command]   a pane in it
+    jet worktree new <branch> --box [-- command]
                                            a worktree, with a box for it, and a pane on the box
 
-    whir box kernels                       the kernels boxes can use, and which is for new boxes
-    whir box kernels get <id>              download one
-    whir box kernels use <id>              new boxes start with it; boxes keep the one they had
-    whir box kernels add <file>            a kernel of your own: uncompressed arm64, like Kata's
-    whir box kernels rm <id>               once no box uses it
+    jet box kernels                       the kernels boxes can use, and which is for new boxes
+    jet box kernels get <id>              download one
+    jet box kernels use <id>              new boxes start with it; boxes keep the one they had
+    jet box kernels add <file>            a kernel of your own: uncompressed arm64, like Kata's
+    jet box kernels rm <id>               once no box uses it
 
     Claude Code, OpenCode and Codex are in every box. Each has one sign-in that
     all boxes share: sign in once, in any box.
@@ -51,7 +51,7 @@ enum BoxCommand {
             case "ssh": return try ssh(&arguments)
             case "kernels", "kernel": return try kernels(&arguments, json: json)
             case "help": print(help); return 0
-            case let word?: throw CommandError("there is no 'box \(word)'; see whir box help", status: .usage)
+            case let word?: throw CommandError("there is no 'box \(word)'; see jet box help", status: .usage)
             }
         } catch let error as CommandError {
             FileHandle.standardError.write(Data("whir: \(error.message)\n".utf8))
@@ -122,7 +122,7 @@ enum BoxCommand {
         }
         if let kernel = try arguments.option("--kernel") {
             guard Kernels.isInstalled(kernel) || Kernels.known.contains(where: { $0.id == kernel }) else {
-                throw CommandError("there is no kernel \(kernel); see whir box kernels", status: .usage)
+                throw CommandError("there is no kernel \(kernel); see jet box kernels", status: .usage)
             }
             settings.kernel = kernel
         }
@@ -146,7 +146,7 @@ enum BoxCommand {
         let name: String
         if let given {
             guard Boxes.isName(given) else { throw CommandError("'\(given)' isn't a box name: lower case, digits and dashes", status: .usage) }
-            guard !Boxes.all().contains(given) else { throw CommandError("there is a box \(given) already; start it with whir box start \(given)") }
+            guard !Boxes.all().contains(given) else { throw CommandError("there is a box \(given) already; start it with jet box start \(given)") }
             name = given
         } else {
             name = freeName(for: path)
@@ -158,7 +158,7 @@ enum BoxCommand {
         let name = try boxName(&arguments)
         try arguments.finish()
         guard let folder = try? String(contentsOf: Boxes.folder(of: name).appendingPathComponent("folder"), encoding: .utf8) else {
-            throw CommandError("there is no box \(name); make one with whir box new \(name)")
+            throw CommandError("there is no box \(name); make one with jet box new \(name)")
         }
         return try started(Boxes.start(name, folder: folder, say: say), json: json)
     }
@@ -196,7 +196,7 @@ enum BoxCommand {
         case "get":
             let id = try arguments.next("kernel")
             try arguments.finish()
-            guard let known = Kernels.known.first(where: { $0.id == id }) else { throw CommandError("there is no kernel \(id) to download; see whir box kernels") }
+            guard let known = Kernels.known.first(where: { $0.id == id }) else { throw CommandError("there is no kernel \(id) to download; see jet box kernels") }
             guard !Kernels.isInstalled(id) else { return 0 }
             say("Downloading \(known.name), \(known.size >> 20) MB…")
             try Kernels.download(known, progress: { _ in })
@@ -204,7 +204,7 @@ enum BoxCommand {
         case "use":
             let id = try arguments.next("kernel")
             try arguments.finish()
-            guard Kernels.isInstalled(id) || Kernels.known.contains(where: { $0.id == id }) else { throw CommandError("there is no kernel \(id); see whir box kernels") }
+            guard Kernels.isInstalled(id) || Kernels.known.contains(where: { $0.id == id }) else { throw CommandError("there is no kernel \(id); see jet box kernels") }
             Preferences.boxKernel = id
             return 0
         case "add":
@@ -220,7 +220,7 @@ enum BoxCommand {
             if Preferences.boxKernel == id { Preferences.boxKernel = nil }
             return 0
         case let word?:
-            throw CommandError("there is no 'box kernels \(word)'; see whir box help", status: .usage)
+            throw CommandError("there is no 'box kernels \(word)'; see jet box help", status: .usage)
         }
     }
 
@@ -233,7 +233,7 @@ enum BoxCommand {
         let name = try boxName(&arguments)
         let given = arguments.command()
         try arguments.finish()
-        guard let box = Boxes.state(of: name) else { throw CommandError("box \(name) isn't running; start it with whir box start \(name)") }
+        guard let box = Boxes.state(of: name) else { throw CommandError("box \(name) isn't running; start it with jet box start \(name)") }
         // In its folder, as its panes are.
         let start = "cd " + TerminalView.quoted(box.folder) + " && "
         let command = ["sh", "-c", start + (given ?? "exec bash -l")]

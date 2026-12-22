@@ -7,6 +7,7 @@ extension TerminalView {
     var controlVariables: [String: String] {
         var variables = [Control.socketVariable: Control.serverPath, "PATH": CommandLink.directory.path]
         variables[Control.paneVariable] = paneID
+        for name in [Control.socketVariable, Control.paneVariable] { variables[Control.legacy(name)] = variables[name] }
         return variables
     }
 

@@ -17,7 +17,7 @@ struct Git {
 
     /// Any command over there.
     func shell(_ command: [String], limit: Int = 12 << 20) async -> Tool.Output {
-        guard let arguments = host?.arguments(asking: command) else { return Tool.Output(error: "Whir can't ask that computer") }
+        guard let arguments = host?.arguments(asking: command) else { return Tool.Output(error: "Jet can't ask that computer") }
         return await tool.run(arguments, in: NSHomeDirectory(), limit: limit)
     }
 }
@@ -37,7 +37,7 @@ struct Repository {
         guard let git = host.map(Git.on) ?? Git.here else {
             throw CommandError("git isn't installed. Run `xcode-select --install` to get it.")
         }
-        guard !folder.isEmpty else { throw CommandError("Whir doesn't know which folder that pane is in yet. Run a command there, then try again.") }
+        guard !folder.isEmpty else { throw CommandError("Jet doesn't know which folder that pane is in yet. Run a command there, then try again.") }
         let found = await git.run(["rev-parse", "--show-toplevel"], in: folder)
         guard found.status == 0, !found.text.isEmpty else {
             throw CommandError(
@@ -208,7 +208,7 @@ struct Repository {
     /// A file of the project as it is now, as text.
     func text(of path: String) async throws -> Data {
         let output = await git.shell(["cat", "--", root + "/" + path], limit: 8 << 20)
-        guard output.status == 0 else { throw CommandError(output.error.isEmpty ? "Whir couldn't read \(path)" : output.error) }
+        guard output.status == 0 else { throw CommandError(output.error.isEmpty ? "Jet couldn't read \(path)" : output.error) }
         return output.data
     }
 

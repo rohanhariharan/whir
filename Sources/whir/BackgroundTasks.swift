@@ -23,7 +23,7 @@ final class BackgroundTask {
     private var since: Date?
     /// The file with everything it printed.
     var log: String?
-    /// The pane whose `whir wait --any` hears how it ended, and whether it has.
+    /// The pane whose `jet wait --any` hears how it ended, and whether it has.
     var starter: String?
     var isReported = false
     /// Tell the person when it ends.

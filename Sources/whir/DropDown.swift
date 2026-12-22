@@ -86,7 +86,7 @@ final class DropDown: NSObject, NSWindowDelegate {
     }
 
     private func make() -> NSPanel {
-        // It takes the keyboard without bringing the rest of Whir forward.
+        // It takes the keyboard without bringing the rest of Jet forward.
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 400),
             styleMask: [.titled, .resizable, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false

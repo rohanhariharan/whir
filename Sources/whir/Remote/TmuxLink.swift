@@ -2,7 +2,7 @@ import Foundation
 
 /// A shell on another computer lives in tmux there, if it has it, so that it
 /// outlasts the connection. tmux is spoken to in its control mode, which passes
-/// on what programs print just as they printed it: Whir draws, scrolls and
+/// on what programs print just as they printed it: Jet draws, scrolls and
 /// searches it like any other shell, and tmux is never seen.
 ///
 /// This sits in the keeper, between ssh and everything else.
@@ -74,9 +74,9 @@ final class TmuxLink {
         \(RemoteStartup.lines)\
         case "$(tmux -V 2>/dev/null)" in
         "tmux "[3-9]*|"tmux "[1-9][0-9]*|"tmux next-"*)
-        \(ending.map { "tmux -L whir kill-session -t =whir-\($0) 2>/dev/null\n" }.joined())\
-        if tmux -L whir has-session -t =whir-\(session) 2>/dev/null; then \(say("back")); else \(say("new")); fi
-        exec tmux -u -L whir -f /dev/null -CC start-server ";" set -g history-limit 10000 ";" \
+        \(ending.map { "tmux -L jet kill-session -t =whir-\($0) 2>/dev/null\n" }.joined())\
+        if tmux -L jet has-session -t =whir-\(session) 2>/dev/null; then \(say("back")); else \(say("new")); fi
+        exec tmux -u -L jet -f /dev/null -CC start-server ";" set -g history-limit 10000 ";" \
         set -g default-terminal xterm-256color ";" set -g default-command "\(shell)" ";" \
         new-session -A -D -s whir-\(session) -x \(cols) -y \(rows) ;;
         esac

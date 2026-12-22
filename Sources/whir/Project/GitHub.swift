@@ -1,6 +1,6 @@
 import Foundation
 
-/// GitHub, by way of its own `gh`. Whir never sees a password or a token: gh
+/// GitHub, by way of its own `gh`. Jet never sees a password or a token: gh
 /// keeps those, and answers only what is asked here.
 enum GitHub {
     enum Problem: Error {
@@ -21,7 +21,7 @@ enum GitHub {
     }
 
     private static func json(_ data: Data) throws -> Any {
-        do { return try JSONSerialization.jsonObject(with: data) } catch { throw Problem.other("gh gave an answer Whir doesn't understand.") }
+        do { return try JSONSerialization.jsonObject(with: data) } catch { throw Problem.other("gh gave an answer Jet doesn't understand.") }
     }
 
     static func isSignedIn(in folder: String) async -> Bool {

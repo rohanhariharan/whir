@@ -1,19 +1,19 @@
 import AppKit
 import Combine
 
-/// Asks ptype.app, once a day, which version of Whir is the newest. It only
+/// Asks ptype.app, once a day, which version of Jet is the newest. It only
 /// tells you. Getting it is up to you: from Settings if it is signed (see
 /// Updater), or from a page this app already knows the address of.
 @MainActor
 final class Updates: ObservableObject {
     static let shared = Updates()
-    static let page = URL(string: "https://ptype.app/whir/#download")!
+    static let page = URL(string: "https://ptype.app/jet/#download")!
 
     /// This app's version. Nil when it was run from source, which has none.
     let version: String?
     /// The newest there is, as of the last answer.
     @Published private(set) var latest: String?
-    /// The same with its signature. Asked for again each time Whir opens.
+    /// The same with its signature. Asked for again each time Jet opens.
     @Published private(set) var release: Updater.Release?
     @Published private(set) var lastCheck: Date?
     @Published private(set) var isChecking = false
@@ -92,7 +92,7 @@ final class Updates: ObservableObject {
             problem = nil
             save()
         } catch {
-            problem = error is URLError ? "Couldn’t reach ptype.app." : "ptype.app gave an answer Whir doesn’t understand."
+            problem = error is URLError ? "Couldn’t reach ptype.app." : "ptype.app gave an answer Jet doesn’t understand."
         }
     }
 
@@ -105,7 +105,7 @@ final class Updates: ObservableObject {
         configuration.timeoutIntervalForResource = 30
         var request = URLRequest(url: source, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)
         // Left alone, these would give away your macOS version and language.
-        request.setValue("Whir", forHTTPHeaderField: "User-Agent")
+        request.setValue("Jet", forHTTPHeaderField: "User-Agent")
         request.setValue("en", forHTTPHeaderField: "Accept-Language")
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
@@ -151,7 +151,7 @@ final class Updates: ObservableObject {
     // MARK: - What changed
 
     /// What is new in this version, once: the first time it opens after an
-    /// older one. Nil the first time Whir opens at all.
+    /// older one. Nil the first time Jet opens at all.
     func changesSinceLastOpened() async -> Updater.Changes? {
         guard let version else { return nil }
         // A test copy is told what it was before, and remembers nothing.

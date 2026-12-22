@@ -14,7 +14,7 @@ final class Welcome: ObservableObject {
     }
 
     @Published private(set) var step = Step.agents
-    /// Every agent Whir knows, those on this Mac first. Nil while still looking.
+    /// Every agent Jet knows, those on this Mac first. Nil while still looking.
     @Published private(set) var rows: [Row]?
     @Published var bookmarks: [Bookmark] = []
     /// A command being typed.
@@ -159,7 +159,7 @@ final class WelcomeView: NSView, PaneContent {
     var onExit: (() -> Void)?
     var keyboardTarget: NSView { page }
     var workingDirectory: String? { nil }
-    var title: String { "Welcome to Whir" }
+    var title: String { "Welcome to Jet" }
     func shutDown() { model.stop() }
     func settle() {}
 

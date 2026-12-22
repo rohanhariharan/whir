@@ -1,6 +1,6 @@
 import Foundation
 
-/// `whir events`: what happens in the panes, a line at a time, for as long as
+/// `jet events`: what happens in the panes, a line at a time, for as long as
 /// somebody listens.
 extension CommandRunner {
     private struct Seen: Equatable {
@@ -40,7 +40,7 @@ extension CommandRunner {
             }
         }
 
-        // What is there already is not news; `whir list` has it.
+        // What is there already is not news; `jet list` has it.
         var before = Dictionary(look().map { ($0.panel.id, $0.seen) }) { first, _ in first }
         do {
             return try await poll(timeout: timeout ?? 1e10, call) { () -> Reply? in

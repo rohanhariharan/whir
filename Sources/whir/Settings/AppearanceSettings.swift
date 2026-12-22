@@ -28,7 +28,7 @@ struct AppearanceSettings: View {
                 .padding(.vertical, 6)
                 .onChange(of: appearance) { _, value in Preferences.appearance = value }
                 HStack(spacing: 6) {
-                    SettingLabel(title: "App icon", detail: icon == .system ? "Changes with your Mac’s light and dark mode." : "In the Dock while Whir is open.")
+                    SettingLabel(title: "App icon", detail: icon == .system ? "Changes with your Mac’s light and dark mode." : "In the Dock while Jet is open.")
                     Spacer()
                     ForEach(AppIcon.allCases, id: \.self) { choice in
                         IconChoice(icon: choice, isSelected: icon == choice) { icon = choice }
@@ -95,7 +95,7 @@ struct AppearanceSettings: View {
                 LabeledContent {
                     Button("Add Theme…") { addTheme() }
                 } label: {
-                    SettingLabel(title: "Your own", detail: "A theme file from Ghostty or iTerm2. Each is for dark or light mode, and Whir’s own colours show in the other.")
+                    SettingLabel(title: "Your own", detail: "A theme file from Ghostty or iTerm2. Each is for dark or light mode, and Jet’s own colours show in the other.")
                 }
                 .alert("That theme can’t be used", isPresented: .constant(problem != nil)) {
                     Button("OK") { problem = nil }
@@ -179,7 +179,7 @@ private struct IconChoice: View {
     }
 }
 
-/// Whir in miniature, in the colours you would get.
+/// Jet in miniature, in the colours you would get.
 private struct AppearanceCard: View {
     let choice: Preferences.Appearance
     let isSelected: Bool

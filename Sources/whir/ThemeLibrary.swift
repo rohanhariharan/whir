@@ -93,7 +93,7 @@ extension ColorScheme.Variant {
         let values = words.split(separator: " ").compactMap { UInt32($0, radix: 16) }
         guard values.count == 20 else { return nil }
         self.init(pane: values[0], ink: values[1], cursor: values[2], selection: values[3], named: Array(values[4...]))
-        // Some swap the text's colour where it is selected. Whir keeps it, so
+        // Some swap the text's colour where it is selected. Jet keeps it, so
         // the two must differ.
         if abs(Self.brightness(selection) - Self.brightness(ink)) < 0.25 { selection = Palette.mix(pane, ink, 0.22) }
     }
@@ -131,7 +131,7 @@ enum ThemeFiles {
             if let index = found.firstIndex(where: { $0.id == id }) {
                 if variant.isDark { found[index].dark = variant } else { found[index].light = variant }
             } else {
-                // The other half is Whir's own until there is one.
+                // The other half is Jet's own until there is one.
                 found.append(ColorScheme(
                     id: id, name: name, dark: variant.isDark ? variant : ColorScheme.whir.dark, light: variant.isDark ? ColorScheme.whir.light : variant
                 ))

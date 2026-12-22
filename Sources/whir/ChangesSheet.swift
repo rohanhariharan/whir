@@ -80,10 +80,10 @@ final class ChangesSheet: NSObject {
 
     @objc private func close() { panel.sheetParent?.endSheet(panel) }
 
-    /// "Whir 0.7", the size of a heading, and the day it came out.
+    /// "Jet 0.7", the size of a heading, and the day it came out.
     private static func heading(_ changes: Updater.Changes, _ theme: Theme) -> NSAttributedString {
         let big = NSFont.systemFont(ofSize: 26, weight: .bold)
-        let text = NSMutableAttributedString(string: "Whir ", attributes: [.font: big, .foregroundColor: theme.ink])
+        let text = NSMutableAttributedString(string: "Jet ", attributes: [.font: big, .foregroundColor: theme.ink])
         text.append(NSAttributedString(string: changes.version, attributes: [.font: big, .foregroundColor: NSColor.controlAccentColor]))
         if let day = day(changes.date) {
             text.append(NSAttributedString(string: "   " + day, attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .medium), .foregroundColor: theme.secondary]))

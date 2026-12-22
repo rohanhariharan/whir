@@ -24,7 +24,7 @@ struct KeyboardSettings: View {
                 Toggle(isOn: $dropsDown) {
                     SettingLabel(
                         title: "Drop-down terminal",
-                        detail: "Press the shortcut in any app to bring a terminal down over it, and again to put it away. Whir has to be open."
+                        detail: "Press the shortcut in any app to bring a terminal down over it, and again to put it away. Jet has to be open."
                     )
                 }
                 .onChange(of: dropsDown) { _, value in

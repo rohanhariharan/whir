@@ -1,11 +1,11 @@
 import Foundation
 
-/// A program Whir runs for itself, out of sight: git, or GitHub's gh.
+/// A program Jet runs for itself, out of sight: git, or GitHub's gh.
 struct Tool {
     let url: URL
 
     static let git = find("git")
-    /// Looked for each time, since it may be installed while Whir is open.
+    /// Looked for each time, since it may be installed while Jet is open.
     static var gh: Tool? { find("gh") }
 
     /// An app opened from Finder doesn't have the PATH your shell does.
@@ -57,7 +57,7 @@ struct Tool {
         process.arguments = arguments
         process.currentDirectoryURL = URL(fileURLWithPath: folder, isDirectory: true)
         var environment = ProcessInfo.processInfo.environment
-        // Whir may itself have been started from inside some other project.
+        // Jet may itself have been started from inside some other project.
         for key in environment.keys where key.hasPrefix("GIT_") && key != "GIT_SSH_COMMAND" { environment[key] = nil }
         environment.merge([
             // Only ever look: no lock that would make your own commit fail.

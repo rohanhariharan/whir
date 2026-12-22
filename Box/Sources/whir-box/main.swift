@@ -12,7 +12,7 @@ import SystemPackage
 ///     Start a box and stay with it until it is stopped (SIGTERM). Its state
 ///     is written to `<box>/state.json` while it runs.
 ///
-/// Whir runs this; it isn't meant to be typed.
+/// Jet runs this; it isn't meant to be typed.
 enum Helper {
     static let initImage = "ghcr.io/apple/containerization/vminit:0.61.0"
     static let baseImage = "docker.io/library/alpine:3.22"
@@ -97,7 +97,7 @@ enum Helper {
         let id = "whir-prepare-\(getpid())"
         try? manager.delete(id)
         let output = Lines()
-        // Root's shell is bash, so Whir can bring its marks; git is told the
+        // Root's shell is bash, so Jet can bring its marks; git is told the
         // shared folders are safe, as they belong to someone else in here.
         let script = """
             set -e
@@ -186,7 +186,7 @@ enum Helper {
             // The folder, at the same path as on the Mac, and the keys.
             config.mounts.append(.share(source: folder, destination: folder))
             config.mounts.append(.share(source: box.appendingPathComponent("run").path, destination: "/.whir", options: ["ro"]))
-            // The agents' sign-ins, and anything else Whir was told to share.
+            // The agents' sign-ins, and anything else Jet was told to share.
             for share in shares {
                 let parts = share.split(separator: ":").map(String.init)
                 guard parts.count >= 2 else { continue }

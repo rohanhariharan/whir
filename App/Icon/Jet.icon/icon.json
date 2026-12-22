@@ -53,7 +53,7 @@
       "name": "color",
       "layers": [
         {
-          "image-name": "color.svg",
+          "image-name": "color.png",
           "name": "color",
           "glass": false,
           "hidden-specializations": [
@@ -85,7 +85,7 @@
       "name": "glass",
       "layers": [
         {
-          "image-name": "glass.svg",
+          "image-name": "white.svg",
           "name": "glass",
           "glass": true,
           "hidden-specializations": [
@@ -117,7 +117,7 @@
       "name": "sky",
       "layers": [
         {
-          "image-name": "sky.svg",
+          "image-name": "sky.png",
           "name": "sky",
           "glass": false,
           "hidden-specializations": [

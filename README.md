@@ -1,11 +1,13 @@
-# Whir
+# Jet
+
+Jet was called Whir up to version 0.8. The `whir` command still works.
 
 A Mac terminal for working with coding agents. Run several side by side, see
 which one needs you, and review what they changed without leaving the window.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/whir-dark.webp">
-  <img src="docs/whir-light.webp" alt="Whir with passing tests in a terminal and, beside it, the project's files as a tree with one file's changes open.">
+  <img src="docs/whir-light.webp" alt="Jet with passing tests in a terminal and, beside it, the project's files as a tree with one file's changes open.">
 </picture>
 
 - **See who needs you.** The sidebar shows which agents are working, finished or
@@ -13,19 +15,20 @@ which one needs you, and review what they changed without leaving the window.
 - **Review their work.** Changes, files, history, branches and pull requests are
   a click away, and keep up as files change.
 - **Let them help themselves.** Agents can open panes, run commands, read what
-  happened and use a built-in browser, all with the `whir` command.
+  happened and use a built-in browser, all with the `jet` command.
 - **Read what they write.** Plans and notes open as formatted documents that
   follow the file.
 
 It is native: Swift and Metal, on libghostty, in an app of about 12 MB. It is
-free and open source, under the [MIT licence](LICENSE).
+free, and you can read its source. The [licence](LICENSE) is the Functional
+Source License.
 
 ## Get it
 
-Download it from [ptype.app](https://ptype.app/whir/#download), or build it from
+Download it from [ptype.app](https://ptype.app/jet/#download), or build it from
 source, below. It needs macOS 14 or later, on Apple silicon or Intel.
 
-Whir isn't signed by Apple yet, so macOS blocks the download the first time. Open
+Jet isn't signed by Apple yet, so macOS blocks the download the first time. Open
 it once, then choose Open Anyway in System Settings → Privacy & Security.
 
 ## Build
@@ -37,12 +40,12 @@ the app.
 ```sh
 Scripts/build-libghostty.sh   # once; takes a few minutes
 swift run                     # build and launch
-Scripts/build-app.sh          # .build/app/Whir.app, and a zip of it
+Scripts/build-app.sh          # .build/app/Jet.app, and zips of it
 Scripts/test-control.py       # after swift build: drives a copy in the background
 ```
 
 `App/` holds the app's `Info.plist`, where the version number is, and what
-programs running in Whir may ask macOS for. `App/Icon/draw.py` draws the icon.
+programs running in Jet may ask macOS for. `App/Icon/draw.py` draws the icon.
 After changing it, `Scripts/build-icon.sh` compiles it, which needs Xcode 26.
 
 The app is signed for the Mac that built it. A downloaded copy is blocked until
@@ -57,14 +60,14 @@ notarize the result.
 The first pane is a welcome instead of a terminal. It lists the coding agents it
 knows, finds the ones on your Mac by asking your shell for its `PATH`, greys out
 the rest until you install them, and sets each one up by opening it
-and putting a request in its prompt: add a note about `whir guide` to the file it
-reads before every conversation, such as `~/.claude/CLAUDE.md`. Whir never sends
+and putting a request in its prompt: add a note about `jet guide` to the file it
+reads before every conversation, such as `~/.claude/CLAUDE.md`. Jet never sends
 the request. You read it and press Return. Agents that ask something first, such
 as whether you trust the folder, get it once you have answered. The tick appears
-when the file mentions Whir.
+when the file mentions Jet.
 
 Then it offers to save commands to the sidebar. Right-click one there to remove
-it. Help → Welcome to Whir brings the page back.
+it. Help → Welcome to Jet brings the page back.
 
 `Welcome/CodingAgent.swift` lists the agents and their files.
 
@@ -120,7 +123,7 @@ if they are `http`, `https` or `mailto`; a `file` link is shown in Finder, never
 opened.
 
 Programs can copy to your clipboard (OSC 52), over SSH too. When one asks to read
-it, Whir asks you first, and the answer lasts until that program quits. Settings →
+it, Jet asks you first, and the answer lasts until that program quits. Settings →
 Behavior can refuse for good.
 
 Programs that redraw a lot can hold the screen until they are done (mode 2026), so
@@ -128,14 +131,14 @@ half a screen never shows; after a second it shows anyway. Underlines can be
 double, curly, dotted or dashed, in a colour of their own.
 
 Programs can show images with the Kitty graphics protocol, animated ones too. They
-scroll with the text, show in `whir screenshot`, and are still there when you
-reopen a terminal. Images have to come in the program's output: Whir won't open a
+scroll with the text, show in `jet screenshot`, and are still there when you
+reopen a terminal. Images have to come in the program's output: Jet won't open a
 file because a program names it. Each screen keeps up to 128 MB of them.
 
 History is kept up to about 32 MB per terminal.
 
 In zsh each finished command has a mark at the left edge: a dot if it worked, a
-red bar if it failed. The shell tells Whir what you typed, too, unless it began
+red bar if it failed. The shell tells Jet what you typed, too, unless it began
 with a space. Other shells don't say where a command starts, so there `⌘↑`, `⇧⌘C`
 and the marks do nothing.
 
@@ -186,7 +189,7 @@ can read; the commands are in it as plain text.
 
 ## Agents
 
-Whir supports the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)
+Jet supports the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)
 (OSC 7501), so any agent that reports its state shows up in the sidebar with
 nothing to install. OpenCode does; Claude Code does from 2.1.295.
 
@@ -205,7 +208,7 @@ waiting. An agent that goes from working straight to idle counts as finished.
 While you are in another app, a notification says when an agent needs you, finishes
 or fails, and when a command that ran for over 30 seconds ends (in zsh, or a shell
 that marks its commands with OSC 133). Press it to go to that pane. Any program can
-ask for one with OSC 9 or 777. macOS asks once whether Whir may; Settings →
+ask for one with OSC 9 or 777. macOS asks once whether Jet may; Settings →
 Notifications turns them off.
 
 `⇧⌘T` brings back the last pane or session you closed, up to ten of them: in
@@ -214,14 +217,14 @@ back in the conversation it had open. What was running in it stopped when it
 closed, so the shell is new.
 
 Closing a pane or session by hand with a program still running in it asks first,
-naming what is running. `whir close` from an agent never asks. Settings,
+naming what is running. `jet close` from an agent never asks. Settings,
 Behavior, turns the question off.
 
 Every agent in the window is listed under the button beside the branch icon, at
 the foot of the sidebar, or with `⇧⌘I`: the ones asking first, then failed,
 finished and working, each with what it said and for how long. Press one to go
 to its pane. The button wears the most urgent mark, and the Dock icon counts the
-agents asking for you. Coding agents Whir knows are listed even when they report
+agents asking for you. Coding agents Jet knows are listed even when they report
 nothing.
 
 Needs you, finished and failed each have a sound, set in Settings (`⌘,`). The
@@ -240,16 +243,16 @@ done there since it left the branch it came from.
 
 File, Finish Worktree merges it back, deletes it, or both. A merge is tried out of
 sight first, so a conflict is refused with your files untouched. Deleting work that
-is nowhere else asks again and says how much. The branch goes with the copy if Whir
+is nowhere else asks again and says how much. The branch goes with the copy if Jet
 made it; one of your own is kept.
 
-From a pane: `whir worktree new fix-checkout -- claude`, `whir worktree`,
-`whir worktree merge fix-checkout` and `whir worktree remove fix-checkout`, which
+From a pane: `jet worktree new fix-checkout -- claude`, `jet worktree`,
+`jet worktree merge fix-checkout` and `jet worktree remove fix-checkout`, which
 won't lose work without `--discard` or stop a program that is running there.
 
 ## Background tasks
 
-`whir bg -- npm run dev` runs a command out of sight. It belongs to no pane, so
+`jet bg -- npm run dev` runs a command out of sight. It belongs to no pane, so
 it outlasts the one it was started from, and can be kept when you quit.
 
 While there are any, a button above the foot of the sidebar says how many. It
@@ -258,41 +261,41 @@ open it beside you. Closing that pane puts it back if it is still
 running; the cross in the list stops it. The last ten to finish are kept.
 
 What each task prints is also written to `~/Library/Logs/Whir`, in files only you
-can read, even while Whir is closed. `whir log p4` says which file. They are plain
+can read, even while Jet is closed. `jet log p4` says which file. They are plain
 lines without colours, and go a week after their last one. Past 32 MB a log starts
 again, keeping the one before it. With `--notify`, macOS tells you when a task ends.
 
 ## Commands
 
 The app's own binary is also the command that controls it. In a pane it is on the
-path as `whir`, and `$WHIR_PANE` is the pane's name.
+path as `jet`, and `$JET_PANE` is the pane's name.
 
 ```sh
-whir list
-whir split -- npm test           # prints the new pane's name, e.g. p2
-whir bg -- npm run dev           # the same, out of sight
-whir send p2 "git status" --enter
-whir key p2 ctrl-c
-whir read p2 --lines 200
-whir read p2 --last              # only what its last command printed
-whir wait p2                     # until it is done or needs an answer
-whir wait --any                  # the next of your background tasks to finish
-whir follow p2                   # print its output as it comes
-whir events --json               # a line for everything that happens in the panes
-whir browser open localhost:3000
-whir browser snapshot            # the page as an outline, with refs
-whir browser click e4
+jet list
+jet split -- npm test           # prints the new pane's name, e.g. p2
+jet bg -- npm run dev           # the same, out of sight
+jet send p2 "git status" --enter
+jet key p2 ctrl-c
+jet read p2 --lines 200
+jet read p2 --last              # only what its last command printed
+jet wait p2                     # until it is done or needs an answer
+jet wait --any                  # the next of your background tasks to finish
+jet follow p2                   # print its output as it comes
+jet events --json               # a line for everything that happens in the panes
+jet browser open localhost:3000
+jet browser snapshot            # the page as an outline, with refs
+jet browser click e4
 ```
 
-`whir help` and `whir help browser` list the rest. `--json` gives output for
-programs, and `whir help json` describes it. `whir doctor` checks that everything
+`jet help` and `jet help browser` list the rest. `--json` gives output for
+programs, and `jet help json` describes it. `jet doctor` checks that everything
 is installed and working. Exit codes: 0 done, 1 failed, 2 not understood, 3 ran out of time.
 
-`whir guide` teaches an agent all of this, and `whir skill install` saves that
+`jet guide` teaches an agent all of this, and `jet skill install` saves that
 guide where Claude Code finds it.
 
-`whir wait` says how a command ended, exit code included, if the shell is zsh.
-Whir starts zsh with `shell.zsh`, which loads your own setup and then adds that
+`jet wait` says how a command ended, exit code included, if the shell is zsh.
+Jet starts zsh with `shell.zsh`, which loads your own setup and then adds that
 report and marks where each command's output starts and stops. With another shell,
 logs have its prompts in them too.
 
@@ -300,8 +303,8 @@ Nothing a command opens takes the keyboard unless it is given `--focus`.
 
 **Who can use it.** The socket, `~/Library/Application Support/whir/control.sock`,
 is readable only by you. Any program running as you can use it, so an agent that
-may run `whir` can type into your other panes and use pages you are signed in to
-in Whir's browser. Settings → Agents turns commands off.
+may run `jet` can type into your other panes and use pages you are signed in to
+in Jet's browser. Settings → Agents turns commands off.
 
 ## Settings
 
@@ -311,9 +314,9 @@ always drawn from the bundled Fira Code, so they join up in any font. The icon
 in the Dock is a white pinwheel on the gradient, or one in colour on black while
 the Mac is in dark mode. If an icon style such as clear is chosen in System
 Settings, on macOS 26 and later, it follows that instead. You can also keep it
-light, dark or glass, which lasts until Whir quits. Keyboard lists every shortcut:
-press one of Whir's own to change it, or Delete to leave it without keys. Agents
-installs the guide that `whir skill install` does.
+light, dark or glass, which lasts until Jet quits. Keyboard lists every shortcut:
+press one of Jet's own to change it, or Delete to leave it without keys. Agents
+installs the guide that `jet skill install` does.
 
 Add Theme takes a theme file from Ghostty or iTerm2. A file is one look, so it is the
 dark or the light half; add "Name Dark" and "Name Light" and they become one theme.
@@ -324,7 +327,7 @@ Right-click one you added to remove it. They are kept in
 
 Turn it on in Settings → Keyboard, and ⌥` brings a terminal down over whatever app
 you are in, full screen ones too. The same keys, or a click elsewhere, put it away,
-and what runs in it carries on. Whir has to be open. Drag its lower edge to change
+and what runs in it carries on. Jet has to be open. Drag its lower edge to change
 its height.
 
 ## Other computers
@@ -338,8 +341,8 @@ If the other computer has tmux 3 or newer, shells there outlast the connection. 
 drops, the pane stays with what was on it, what was running carries on, and Return goes
 back to it with everything it printed meanwhile. That holds when this Mac restarts too.
 Closing the pane ends the shell over there, or the next time you connect if it can't be
-reached. tmux stays out of sight: Whir uses its control mode, on a socket of its own
-(`tmux -L whir`), so scrolling, search and agent status work, and your own tmux and its
+reached. tmux stays out of sight: Jet uses its control mode, on a socket of its own
+(`tmux -L jet`), so scrolling, search and agent status work, and your own tmux and its
 settings aren't touched. Settings → Behavior turns this off. Without tmux you get a plain
 shell, and Return starts a new one.
 
@@ -351,31 +354,31 @@ already in it, and you sign in to each once for all boxes. Boxes need Apple
 silicon and macOS 26 or later.
 
 ```sh
-whir worktree new fix-checkout --box -- claude   # a worktree, a box for it, an agent in it
-whir box new                                     # a box for the folder you are in
-whir split --box my-project                      # a pane on it
+jet worktree new fix-checkout --box -- claude   # a worktree, a box for it, an agent in it
+jet box new                                     # a box for the folder you are in
+jet split --box my-project                      # a pane on it
 ```
 
 The first box downloads a Linux kernel and builds the image the others start
 from. Settings → Boxes chooses the kernel, size and sign-ins, and when idle
-boxes stop. `whir box help` lists the rest.
+boxes stop. `jet box help` lists the rest.
 
 ## Default terminal
 
-Settings → Behavior makes Whir the app that opens scripts from Finder and `ssh://`
+Settings → Behavior makes Jet the app that opens scripts from Finder and `ssh://`
 links, and gives that back to Terminal. A script from the internet asks before it
-runs. An ssh link can only name a person, a computer and a port. Folders open in Whir
+runs. An ssh link can only name a person, a computer and a port. Folders open in Jet
 from Finder's Open With.
 
 ## Updates
 
-Once a day Whir reads [ptype.app/whir.json](https://ptype.app/whir.json), which
+Once a day Jet reads [ptype.app/whir.json](https://ptype.app/whir.json), which
 holds the newest version number. If it is newer than yours, a round arrow shows at
 the foot of the sidebar. It opens out to Update Now under the pointer, and pressing it
 gets the new version and opens it around the same terminals. Nothing is downloaded
 until you press that, or Update and Restart in Settings → Behavior, and it is installed only if it was signed with the key this copy knows. A copy without a key, or
 one that isn't somewhere it can be replaced, opens the download page instead. The
-daily request says only that it comes from Whir. Settings → Behavior shows your
+daily request says only that it comes from Jet. Settings → Behavior shows your
 version, checks at once, and can turn the daily check off. A copy run from source
 has no version, so it never checks.
 
@@ -386,7 +389,7 @@ is made once with `swift Scripts/sign-update.swift new-key`; what that prints go
 
 ## Documents
 
-`⌘O` or `whir open plan.md` shows a Markdown file in a pane, set to be read. Any
+`⌘O` or `jet open plan.md` shows a Markdown file in a pane, set to be read. Any
 other text file opens as code, coloured and with line numbers. The pane follows
 the file, so you can read a plan while an agent edits it: only what changed is
 replaced, and your place is kept. `⌘[` and `⌘]` go between documents you reach by
@@ -400,14 +403,14 @@ marked and coloured by highlight.js, bundled by `Scripts/build-markdown.sh`.
 
 ## Project
 
-The branch icon at the bottom of the sidebar, `⌥⌘G` or `whir diff` opens the git
+The branch icon at the bottom of the sidebar, `⌥⌘G` or `jet diff` opens the git
 project you are in, beside the terminal:
 
 - Changes: what isn't committed yet, what is staged, and what there is to push or
-  pull. `whir diff main` shows everything since the branch left main instead.
+  pull. `jet diff main` shows everything since the branch left main instead.
 - Files: the project as a tree, leaving out what git ignores. Click the `+2 −1`
   beside a file to see its changes there. Click its name to open it in a pane of
-  its own, in Whir's viewer or in nano: Settings › Behavior has the choice.
+  its own, in Jet's viewer or in nano: Settings › Behavior has the choice.
 - History: each commit, what it changed, and whether it has been pushed.
 - Branches: each one and how it compares with its remote.
 - Pull Requests: what is open on GitHub, with reviews, checks, comments and
@@ -416,17 +419,17 @@ project you are in, beside the terminal:
 Point at a line of a diff and press the `+` to say what should be different
 there. The bar at the bottom sends everything you wrote to an agent running in
 the project, as one message, or copies it. Comments that aren't sent last until
-you quit Whir.
+you quit Jet.
 
-It keeps up as files change, and only while it is on screen. Whir itself never
+It keeps up as files change, and only while it is on screen. Jet itself never
 changes the project: nothing is staged, committed or undone from here.
 
 Only Pull Requests needs an account. It uses GitHub's own `gh`, which holds the
-sign-in. Authenticate runs `gh auth login` in a pane, and Whir never asks for
+sign-in. Authenticate runs `gh auth login` in a pane, and Jet never asks for
 the token. Nothing contacts GitHub until you open that tab.
 
 A project can carry settings that name programs for git to run, such as a diff
-tool or a file monitor. Those are turned off for what Whir asks git. The pages
+tool or a file monitor. Those are turned off for what Jet asks git. The pages
 have scripting turned off, as documents do.
 
 ## Browser
@@ -449,17 +452,17 @@ can't choose files to upload or save downloads.
 
 ## Quitting
 
-If something is running when you quit, Whir asks whether to keep it. Kept
+If something is running when you quit, Jet asks whether to keep it. Kept
 terminals carry on without a window, and are back in their places, with
-everything they said meanwhile, when you open Whir again. The same goes for a
+everything they said meanwhile, when you open Jet again. The same goes for a
 crash, without the question. Settings → Behavior can answer it for good.
 
 With nothing running, or if you choose to stop, everything ends.
 
 Restarting your Mac stops kept terminals too, but they come back in their places
 and folders, as new shells. A Claude Code or OpenCode that was running opens its
-conversation again: Whir types `claude --resume <id>` or `opencode --session
-<id>` at the new prompt. Every few seconds Whir notes which conversation each
+conversation again: Jet types `claude --resume <id>` or `opencode --session
+<id>` at the new prompt. Every few seconds Jet notes which conversation each
 agent has open, from Claude Code's note on each of its processes and OpenCode's
 database. Two OpenCodes in one folder can only be told apart by time, so they
 may come back in each other's panes. Background tasks don't start again, and an
@@ -483,7 +486,7 @@ its own terminal with it. Only you can connect to them.
 | `WHIR_KEEP=1` | with that, let terminals outlive the copy |
 | `WHIR_SOCKET=/tmp/x.sock` | listen, speak and keep terminals somewhere else |
 
-`whir shot x.png` captures the window, and `whir screenshot p1 x.png` one pane.
+`jet shot x.png` captures the window, and `jet screenshot p1 x.png` one pane.
 
 `Scripts/test-control.py` starts a copy in the background and drives it through
 the commands above, terminals and browser both. `Scripts/test-keeping.py` quits
@@ -533,14 +536,14 @@ it as a binary target.
   now answers `CSI 3;1 R` instead of silence.
 
 - **Selection, search and paste**: `ghostty_selection_gesture_*`,
-  `ghostty_search_*` and `ghostty_terminal_paste`. Whir supplies events, colours
+  `ghostty_search_*` and `ghostty_terminal_paste`. Jet supplies events, colours
   and the question before a risky paste.
 
 ## Shape
 
 ```
 AppDelegate            window, menu
-  CommandRunner        answers `whir` commands
+  CommandRunner        answers `jet` commands
   TabHost              workspaces, sessions, the sidebar, background tasks
     Session            the split tree; always >= 1 panel
       SplitNodeView    two children + a draggable gutter, ratio-driven
@@ -564,7 +567,12 @@ number, and `Layout` is the same tree, written down to come back to.
 
 ## Licence
 
-MIT. Ghostty, Fira Code and the other parts Whir includes keep their own
+[FSL-1.1-MIT](LICENSE), the Functional Source License. You can read, build,
+change and use Jet, at work too. You can't offer it, or something that does the
+same job, to others in a commercial product. Each version becomes MIT two years
+after it is released. Versions up to 0.8 were released under MIT and stay MIT.
+
+Ghostty, Fira Code and the other parts Jet includes keep their own
 licences, in `App/Licenses`.
 
 The agent logos in `Sources/whir/Resources/agent-*.svg` belong to their owners

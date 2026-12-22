@@ -1,5 +1,7 @@
 #!/bin/zsh
-# Build Whir.app into .build/app, with a zip of it beside it to share.
+# Build Jet.app into .build/app, with two zips of it: jet-<version> to download,
+# and whir-<version>, the same app named Whir.app, which the updater fetches.
+# Copies from before the new name take nothing else.
 #
 #   Scripts/build-app.sh            for Apple silicon and Intel
 #   Scripts/build-app.sh --native   for this Mac only, which is quicker
@@ -22,17 +24,17 @@ swift build $flags
 products=$(swift build $flags --show-bin-path)
 
 out=.build/app
-app=$out/Whir.app
-rm -rf $app
+app=$out/Jet.app
+rm -rf $app $out/Whir.app
 mkdir -p $app/Contents/MacOS $app/Contents/Resources
 
-cp $products/whir $app/Contents/MacOS/whir
+cp $products/jet $app/Contents/MacOS/jet
 # Debug notes name the folders it was built in.
-strip -S -x $app/Contents/MacOS/whir
-cp -R $products/whir_whir.bundle $app/Contents/Resources/
-cp App/Icon/compiled/Assets.car App/Icon/compiled/Whir.icns $app/Contents/Resources/
+strip -S -x $app/Contents/MacOS/jet
+cp -R $products/jet_jet.bundle $app/Contents/Resources/
+cp App/Icon/compiled/Assets.car App/Icon/compiled/Jet.icns $app/Contents/Resources/
 cp -R App/Licenses $app/Contents/Resources/Licenses
-cp LICENSE $app/Contents/Resources/Licenses/Whir.txt
+cp LICENSE $app/Contents/Resources/Licenses/Jet.txt
 cp App/Info.plist $app/Contents/Info.plist
 # Counting commits gives each build a higher number than the last.
 plutil -replace CFBundleVersion -string "$(git rev-list --count HEAD)" $app/Contents/Info.plist
@@ -67,8 +69,17 @@ codesign $helper $app/Contents/Helpers/whir-box
 codesign $sign $app
 codesign --verify --strict --deep $app
 
-zip=$out/whir-$version-$arch.zip
+zip=$out/jet-$version-$arch.zip
 rm -f $zip
 ditto -c -k --keepParent $app $zip
+
+# The update: the same bundle under the old name. The signature doesn't cover
+# what the folder is called.
+update=$out/whir-$version-$arch.zip
+ditto $app $out/Whir.app
+rm -f $update
+ditto -c -k --keepParent $out/Whir.app $update
+rm -rf $out/Whir.app
 echo "$PWD/$app"
 echo "$PWD/$zip"
+echo "$PWD/$update"

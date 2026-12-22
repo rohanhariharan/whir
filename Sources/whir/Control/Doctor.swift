@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
 
-/// `whir doctor`: whether the pieces on this Mac fit together, and what to do
-/// about the ones that don't. It looks from outside, so it works with no Whir
+/// `jet doctor`: whether the pieces on this Mac fit together, and what to do
+/// about the ones that don't. It looks from outside, so it works with no Jet
 /// running too.
 enum Doctor {
     private struct Finding {
@@ -21,13 +21,13 @@ enum Doctor {
             let name = Client.name(of: app)
             if name == Client.name(of: Client.version) { good("the app is running, as process \(app["pid"] ?? "?")") }
             else { bad("the app that is running is \(name); quit and open it again to match") }
-            if let pane = environment[Control.paneVariable] {
+            if let pane = Control.value(Control.paneVariable, in: environment) {
                 if (app["panes"] as? [String])?.contains(pane) == true { good("this is pane \(pane)") }
                 else { bad("this says it is pane \(pane), which the app doesn't have") }
             }
             switch app["notifications"] as? String {
-            case "blocked": bad("macOS is blocking notifications from Whir; allow them in System Settings, under Notifications")
-            case "off": good("notifications are turned off in Whir's settings")
+            case "blocked": bad("macOS is blocking notifications from Jet; allow them in System Settings, under Notifications")
+            case "off": good("notifications are turned off in Jet's settings")
             default: good("notifications are on")
             }
         } else if let error = response?.error {
@@ -43,7 +43,7 @@ enum Doctor {
             let startup = URL(fileURLWithPath: Control.socketPath).deletingLastPathComponent().appendingPathComponent(place)
             let ours = Bundle.module.url(forResource: "shell", withExtension: shell).flatMap { try? Data(contentsOf: $0) }
             if ours != nil, (try? Data(contentsOf: startup)) == ours { good("\(shell) says how each command ended") }
-            else { bad("\(shell)'s startup file for Whir is missing or old; opening Whir again writes it") }
+            else { bad("\(shell)'s startup file for Jet is missing or old; opening Jet again writes it") }
         } else {
             good("your shell is \(shell); only zsh, bash and fish say how each command ended")
         }
@@ -51,13 +51,13 @@ enum Doctor {
         let skill = Client.skillFile(in: Client.skillFolder)
         if let text = try? String(contentsOf: skill, encoding: .utf8) {
             if text == Client.guide { good("the skill for Claude Code is up to date") }
-            else { bad("the skill for Claude Code is from another version; `whir skill install` replaces it") }
+            else { bad("the skill for Claude Code is from another version; `jet skill install` replaces it") }
         } else {
-            good("the skill for Claude Code isn't installed; `whir skill install` does that")
+            good("the skill for Claude Code isn't installed; `jet skill install` does that")
         }
 
         let left = removeLeftovers()
-        if left > 0 { good("removed \(left) \(left == 1 ? "socket" : "sockets") left by copies of Whir that are gone") }
+        if left > 0 { good("removed \(left) \(left == 1 ? "socket" : "sockets") left by copies of Jet that are gone") }
 
         // Not being able to run boxes isn't a fault: they are something extra.
         if let reason = Boxes.unavailable { good("no boxes here: \(reason)") }

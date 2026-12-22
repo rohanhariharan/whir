@@ -66,7 +66,7 @@ enum Fonts {
     /// Apple's own, which has no family name that can be looked up.
     static let systemFamily = "SF Mono"
 
-    /// Fixed-width families on this Mac, besides the one Whir comes with.
+    /// Fixed-width families on this Mac, besides the one Jet comes with.
     static let families: [String] = {
         register()
         let ours = regularName.flatMap { NSFont(name: $0, size: 12)?.familyName }

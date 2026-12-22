@@ -27,7 +27,7 @@ struct NotificationSettings: View {
                     }
                 }
                 if notifier.isOn, notifier.isBlocked {
-                    LabeledContent("Turned off for Whir in System Settings") {
+                    LabeledContent("Turned off for Jet in System Settings") {
                         Button("Open System Settings") { notifier.openSystemSettings() }
                     }
                 }

@@ -1,13 +1,13 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// Scripts, folders and ssh links that macOS hands to Whir, as it does to
+/// Scripts, folders and ssh links that macOS hands to Jet, as it does to
 /// whichever terminal you have made the default.
 @MainActor
 enum Opening {
     static func open(_ url: URL, in tabs: TabHost) {
         if url.scheme?.lowercased() == "ssh" {
-            guard let host = ssh(url) else { return refuse("Whir can’t open that ssh link", "It has something in it other than a name, a computer and a port.") }
+            guard let host = ssh(url) else { return refuse("Jet can’t open that ssh link", "It has something in it other than a name, a computer and a port.") }
             tabs.connect(to: host)
             tabs.window?.makeKeyAndOrderFront(nil)
             return
@@ -15,7 +15,7 @@ enum Opening {
         guard url.isFileURL else { return }
         // A name that could press keys is nobody's honest mistake.
         guard !url.path.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
-            return refuse("Whir can’t open that file", "There are control characters in its name.")
+            return refuse("Jet can’t open that file", "There are control characters in its name.")
         }
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) else { return }

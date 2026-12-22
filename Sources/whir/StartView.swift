@@ -41,7 +41,7 @@ final class StartView: NSView {
 
     override func layout() {
         super.layout()
-        let width = min(520, max(200, bounds.width * 0.44))
+        let width = min(360, max(150, bounds.width * 0.31))
         let size = NSSize(width: width, height: width * Wordmark.height / Wordmark.width)
         let rows = [newTab, reopen].filter { !$0.isHidden }
         let hints = 34 + CGFloat(rows.count) * (HintRow.height + 8) - 8
@@ -107,21 +107,18 @@ final class StartView: NSView {
     }
 }
 
-/// "whir" in Pixelify Sans, as outlines: four letters don't need a whole font.
+/// "jet" in Pixelify Sans, as outlines: three letters don't need a whole font.
 /// The font is under the SIL Open Font License; see App/Licenses.
 enum Wordmark {
-    static let width: CGFloat = 2035
+    static let width: CGFloat = 1655
     static let height: CGFloat = 645
 
     /// Each letter by its corners, from the baseline up.
     private static let letters: [(x: CGFloat, outlines: [[(CGFloat, CGFloat)]])] = [
-        (0, [[(60, -12), (60, 456), (170, 456), (170, 100), (331, 100), (331, 456), (440, 456), (440, 100), (601, 100), (601, 456),
-              (710, 456), (710, 77), (621, 77), (621, -12), (420, -12), (420, 77), (350, 77), (350, -12)]]),
-        (761, [[(60, -12), (60, 633), (170, 633), (170, 366), (240, 366), (240, 456), (440, 456), (440, 366), (531, 366), (531, -12),
-                (420, -12), (420, 344), (259, 344), (259, 255), (170, 255), (170, -12)]]),
-        (1343, [[(60, -12), (60, 456), (170, 456), (170, -12)], [(60, 520), (60, 633), (170, 633), (170, 520)]]),
-        (1564, [[(60, -12), (60, 366), (150, 366), (150, 456), (440, 456), (440, 366), (531, 366), (531, 255), (420, 255), (420, 344),
-                 (170, 344), (170, -12)]]),
+        (0, [[(150, -13), (150, 77), (60, 77), (60, 190), (170, 190), (170, 100), (331, 100), (331, 456), (441, 456), (441, 77), (350, 77), (350, -13)],
+                [(331, 520), (331, 633), (441, 633), (441, 520)]]),
+        (502, [[(150, -12), (150, 77), (60, 77), (60, 366), (150, 366), (150, 456), (440, 456), (440, 366), (531, 366), (531, 255), (420, 255), (420, 344), (170, 344), (170, 279), (350, 279), (350, 166), (170, 166), (170, 100), (420, 100), (420, 191), (531, 191), (531, 78), (440, 78), (440, -12)]]),
+        (1094, [[(240, -12), (240, 77), (150, 77), (150, 344), (60, 344), (60, 456), (150, 456), (150, 633), (259, 633), (259, 456), (531, 456), (531, 344), (259, 344), (259, 100), (511, 100), (511, 190), (621, 190), (621, 77), (531, 77), (531, -12)]]),
     ]
 
     /// For a view whose y goes down.

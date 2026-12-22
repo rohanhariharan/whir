@@ -1,7 +1,7 @@
 import Foundation
 
 extension CommandRunner {
-    /// `whir worktree`: a copy of the project for each agent.
+    /// `jet worktree`: a copy of the project for each agent.
     func worktree(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
         let action = arguments.next() ?? "list"
         let folder = call.request.directory
@@ -24,7 +24,7 @@ extension CommandRunner {
         case "new":
             let from = try arguments.option("--from"), focus = arguments.flag("--focus"), inBox = arguments.flag("--box")
             let command = arguments.command()
-            let branch = try arguments.next("branch to make: whir worktree new fix-checkout -- claude")
+            let branch = try arguments.next("branch to make: jet worktree new fix-checkout -- claude")
             try arguments.finish()
             if inBox, let reason = Boxes.unavailable { throw CommandError(reason) }
             let tree = try await Worktrees.find(in: folder).add(branch, from: from)
@@ -72,7 +72,7 @@ extension CommandRunner {
             return Reply(text: boxes.isEmpty ? "" : "removed box \(boxes.joined(separator: ", "))", json: ["boxes": boxes])
 
         default:
-            throw CommandError("didn't understand '\(action)'; see `whir help`", status: .usage)
+            throw CommandError("didn't understand '\(action)'; see `jet help`", status: .usage)
         }
     }
 }

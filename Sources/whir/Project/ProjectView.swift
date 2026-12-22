@@ -183,7 +183,7 @@ final class ProjectView: NSView, PaneContent {
             )
         } catch GitHub.Problem.notInstalled {
             return .message(
-                "Set up GitHub access", "Whir uses gh, GitHub’s own tool, to see pull requests. Install it, then come back here to sign in.",
+                "Set up GitHub access", "Jet uses gh, GitHub’s own tool, to see pull requests. Install it, then come back here to sign in.",
                 link: "install", button: "Get gh", picture: "github"
             )
         } catch GitHub.Problem.notOnGitHub {
@@ -196,7 +196,7 @@ final class ProjectView: NSView, PaneContent {
     /// Signing in happens in a terminal and a browser, between you and GitHub.
     private func authenticate() {
         guard let gh = Tool.gh else { return refresh() }
-        // The same gh that Whir asks, whatever the shell would have found.
+        // The same gh that Jet asks, whatever the shell would have found.
         onRun?("\(TerminalView.quoted(gh.url.path)) auth login --hostname github.com --web")
         signIn?.invalidate()
         let folder = folder, end = Date().addingTimeInterval(900)

@@ -12,7 +12,7 @@ enum Keeping {
     static let listener: Int32 = 3
     /// How a screen is written down. Raise it when the terminal library changes:
     /// its format makes no promises between versions, and a keeper started by an
-    /// older Whir then sends plain escape sequences instead.
+    /// older Jet then sends plain escape sequences instead.
     static let screenFormat = 1
 
     /// Whether terminals can outlive this copy of the app. A second copy running

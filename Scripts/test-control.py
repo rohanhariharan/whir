@@ -9,7 +9,7 @@ own test pages, so nothing you have open is touched.
 import base64, http.server, json, os, re, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WHIR = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, ".build/debug/whir"))
+WHIR = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, ".build/debug/jet"))
 HOME = tempfile.mkdtemp(prefix="whir-test-", dir="/tmp")
 SOCKET = os.path.join(HOME, "control.sock")
 failures = 0
@@ -614,7 +614,7 @@ def updates(site):
     check("an older one", lambda: same(ask({"version": "0.1.9"}), none))
     check("a newer one", lambda: has(ask({"version": "0.2.1", "url": "http://evil.example"}), "available: 0.2.1, problem: none"))
     check("  counted, not spelled", lambda: has(ask({"version": "0.10"}), "available: 0.10,"))
-    check("  says nothing about this Mac", lambda: same([HEADERS[0].get("User-Agent"), HEADERS[0].get("Accept-Language"), HEADERS[0].get("Cookie")], ["Whir", "en", None]))
+    check("  says nothing about this Mac", lambda: same([HEADERS[0].get("User-Agent"), HEADERS[0].get("Accept-Language"), HEADERS[0].get("Cookie")], ["Jet", "en", None]))
     check("  is kept when the next check fails", lambda: has(ask(b"", status=500), "available: 0.10", doubt))
     VISITS.clear()
     check("not asked again the same day", lambda: has(ask({"version": "0.11"}, "due"), "available: 0.10,") and same(VISITS, []))
@@ -644,8 +644,8 @@ def background(site):
 
     plain = whir("bg", "sleep", "30")
     check("plain words need no dashes", lambda: same(tasks()[plain]["command"], "sleep 30"))
-    check("  but an option among them does", lambda: has(whir("bg", "npm", "run", "x", "--watch", status=2), "whir bg -- "))
-    check("  even one of ours", lambda: has(whir("bg", "npm", "audit", "--json", status=2), "whir bg -- "))
+    check("  but an option among them does", lambda: has(whir("bg", "npm", "run", "x", "--watch", status=2), "jet bg -- "))
+    check("  even one of ours", lambda: has(whir("bg", "npm", "audit", "--json", status=2), "jet bg -- "))
     check("nothing to run", lambda: has(whir("bg", "--", " ", status=2), "say what to run"))
     check("a folder that isn't there", lambda: has(whir("bg", "--cwd", "/nope", "--", "ls", status=1), "no folder"))
     # Pressed any sooner, it stops the typing and not the program.
@@ -820,7 +820,7 @@ def documents(site):
         file.write(bytes(100))
     check("not one that isn't text", lambda: has(whir("open", "blob", cwd=folder, status=1), "isn't text"))
     check("no such file", lambda: has(whir("open", "nope.md", cwd=folder, status=1), "there is no file"))
-    check("a web address", lambda: has(whir("open", "localhost:3000", status=1), "whir browser open"))
+    check("a web address", lambda: has(whir("open", "localhost:3000", status=1), "jet browser open"))
     check("can't be typed in", lambda: has(whir("send", page, "hi", status=1), "can't be typed in"))
     check("or read here", lambda: has(whir("read", page, status=1), "plan.md"))
     check("or driven", lambda: has(whir("browser", "click", page, "a", status=1), "is a document"))
@@ -1042,8 +1042,8 @@ def run(site):
     worktrees()
     boxes()
     whir("close", "p1")
-    check("the last pane can close", lambda: same((panes(), "whir" in whir("list")), ({}, True)))
-    check("  leaving nowhere to split", lambda: has(whir("split", status=1), "whir new"))
+    check("the last pane can close", lambda: same((panes(), "jet" in whir("list")), ({}, True)))
+    check("  leaving nowhere to split", lambda: has(whir("split", status=1), "jet new"))
     fresh = whir("new", "--cwd", "/usr")
     check("  until something opens, in front", lambda: same((list(panes()), panes()[fresh]["focused"], panes()[fresh]["directory"]), ([fresh], True, "/usr")))
     whir("close", fresh)

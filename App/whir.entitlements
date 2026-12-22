@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- What programs running in Whir may ask you for. The hardened runtime, which
+<!-- What programs running in Jet may ask you for. The hardened runtime, which
      Apple requires for downloads, turns each of these off unless it is here. -->
 <plist version="1.0">
 <dict>

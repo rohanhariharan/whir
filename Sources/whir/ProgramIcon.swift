@@ -52,7 +52,7 @@ enum ProgramIcon {
         return NSWorkspace.shared.icon(forFile: app.path)
     }
 
-    /// The logo of a coding agent, which comes with Whir: most have no app.
+    /// The logo of a coding agent, which comes with Jet: most have no app.
     static func logo(of agent: String) -> NSImage? {
         if let known = logos[agent] { return known }
         guard let url = Bundle.module.url(forResource: "agent-\(agent)", withExtension: "svg") else { return nil }
@@ -142,7 +142,7 @@ enum ProgramIcon {
             .contains(program.lowercased())
     }
 
-    /// A shell that isn't yours wears its own logo, where Whir has one. They
+    /// A shell that isn't yours wears its own logo, where Jet has one. They
     /// come from each project; NOTICES.md says where and under what licence.
     private static func shellLogo(_ shell: String) -> NSImage? {
         let name = shell.lowercased()

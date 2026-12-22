@@ -13,7 +13,7 @@ enum Palette {
         0x76746e, 0xc5402f, 0x43802f, 0x8f660a, 0x2f69c4, 0x9448b2, 0x1a7a7f, 0x55534e,
     ]
 
-    /// Whir's own named colours, for its own theme.
+    /// Jet's own named colours, for its own theme.
     static func whir(dark isDark: Bool) -> [UInt32] { isDark ? dark : light }
 
     /// The xterm 256-colour set: 16 named, a 6×6×6 cube, then 24 greys, with
@@ -56,7 +56,7 @@ struct Theme {
     var scheme: ColorScheme = .chosen
 
     private var variant: ColorScheme.Variant { isDark ? scheme.dark : scheme.light }
-    /// Whir's own colours are set by hand; any other theme's frame is worked
+    /// Jet's own colours are set by hand; any other theme's frame is worked
     /// out from its page, text and named colours.
     private var isWhir: Bool { scheme.id == ColorScheme.whir.id }
 
@@ -93,7 +93,7 @@ struct Theme {
 
     private var chromeValue: UInt32 { Palette.mix(variant.pane, 0, isDark ? 0.32 : 0.06) }
 
-    /// Whir's hand-picked value, or one worked out from another theme.
+    /// Jet's hand-picked value, or one worked out from another theme.
     private func own(_ dark: UInt32, _ light: UInt32, _ derived: (ColorScheme.Variant) -> UInt32) -> NSColor {
         isWhir ? pick(dark, light) : Palette.hex(derived(variant))
     }
@@ -132,12 +132,12 @@ struct ColorScheme: Equatable {
     static func named(_ id: String) -> ColorScheme { all.first { $0.id == id } ?? whir }
 
     static let whir = ColorScheme(
-        id: "whir", name: "Whir",
+        id: "whir", name: "Jet",
         dark: Variant(pane: 0x1c1c1e, ink: 0xe8e8ea, cursor: 0x6aa8ff, selection: 0x34507d, named: Palette.whir(dark: true)),
         light: Variant(pane: 0xfdfcfa, ink: 0x1d1d1f, cursor: 0x2f6bb0, selection: 0xbfd5f3, named: Palette.whir(dark: false))
     )
 
-    /// Whir's, then those you added.
+    /// Jet's, then those you added.
     static private(set) var all = builtIn + ThemeFiles.load()
     static func reload() { all = builtIn + ThemeFiles.load() }
 

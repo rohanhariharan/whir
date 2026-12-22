@@ -1,8 +1,8 @@
 # Notices
 
-Whir is MIT licensed (see LICENSE). A few pictures it ships belong to others.
+Jet is under the Functional Source License, FSL-1.1-MIT (see LICENSE). A few pictures it ships belong to others.
 Each is used only to show which shell a pane runs, and none of these projects
-endorses Whir.
+endorses Jet.
 
 ## Shell logos
 
@@ -32,4 +32,4 @@ In `Sources/whir/Resources/`, each scaled down to 128 pixels:
 app in `Contents/Resources/Licenses/whir-box`.
 
 Linux kernels, the init image, Alpine and the coding agents are not part of
-Whir. Your Mac downloads them from their publishers when you first make a box.
+Jet. Your Mac downloads them from their publishers when you first make a box.

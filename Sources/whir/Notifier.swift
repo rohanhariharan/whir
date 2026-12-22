@@ -1,7 +1,7 @@
 import AppKit
 import UserNotifications
 
-/// Notifications from macOS, for when Whir isn't what you are looking at. Each
+/// Notifications from macOS, for when Jet isn't what you are looking at. Each
 /// pane has at most one: the next takes its place, and looking clears it.
 final class Notifier: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     struct Note: Equatable {
@@ -24,7 +24,7 @@ final class Notifier: NSObject, ObservableObject, UNUserNotificationCenterDelega
     @Published var tellsOfCommands = UserDefaults.standard.object(forKey: commandsKey) as? Bool ?? true {
         didSet { UserDefaults.standard.set(tellsOfCommands, forKey: Self.commandsKey) }
     }
-    /// macOS has been told not to show any from Whir.
+    /// macOS has been told not to show any from Jet.
     @Published private(set) var isBlocked = false
 
     /// One was pressed: the pane it came from.
@@ -36,7 +36,7 @@ final class Notifier: NSObject, ObservableObject, UNUserNotificationCenterDelega
     private lazy var center: UNUserNotificationCenter? = Bundle.main.bundleURL.pathExtension == "app" ? .current() : nil
     private var showing = Set<String>()
 
-    /// Before launching ends, or the press that opened Whir is lost.
+    /// Before launching ends, or the press that opened Jet is lost.
     func start() {
         center?.delegate = self
         refresh()
@@ -66,7 +66,7 @@ final class Notifier: NSObject, ObservableObject, UNUserNotificationCenterDelega
         askPermission { [weak self] in
             // Seen while it was asking.
             guard let self, self.showing.contains(note.pane) else { return }
-            // No sound: Whir plays its own.
+            // No sound: Jet plays its own.
             let content = UNMutableNotificationContent()
             content.title = note.title
             content.body = note.body
