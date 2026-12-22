@@ -207,11 +207,18 @@ private struct ScreenStep: View {
     let theme: Theme
     @State private var isChoosing = false
 
+    /// The kind of installer this Mac can run.
+    #if arch(arm64)
+    private static let machine = "arm64"
+    #else
+    private static let machine = "amd64"
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             StepText(
                 title: "Add a graphical box",
-                detail: "Choose a Linux installer for arm64. It starts beside this page, and you install it as you would on any computer.",
+                detail: "Choose a Linux installer for \(Self.machine). It starts beside this page, and you install it as you would on any computer.",
                 theme: theme
             )
             VStack(spacing: 0) {
@@ -244,7 +251,7 @@ private struct ScreenStep: View {
                 Choice(title: "Disk", value: $model.screenDisk, choices: [32, 64, 128, 256]) { "\($0) GB" }
             }
             .padding(.top, 14)
-            Link("Get Debian for arm64", destination: URL(string: "https://www.debian.org/distrib/netinst")!)
+            Link("Get Debian for \(Self.machine)", destination: URL(string: "https://www.debian.org/distrib/netinst")!)
                 .font(.system(size: 12))
                 .padding(.top, 12)
             if let problem = model.screenProblem {
