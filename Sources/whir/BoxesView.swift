@@ -20,6 +20,17 @@ struct BoxInfo: Equatable {
     @MainActor private static var read = Date.distantPast
     @MainActor private static var known: [BoxInfo] = []
 
+    /// The graphical boxes that are running, here or in a window of their own.
+    @MainActor static var graphical: [BoxInfo] {
+        if Date().timeIntervalSince(readGraphical) > 1 {
+            readGraphical = Date()
+            knownGraphical = GBoxCommand.shown()
+        }
+        return knownGraphical
+    }
+    @MainActor private static var readGraphical = Date.distantPast
+    @MainActor private static var knownGraphical: [BoxInfo] = []
+
     var note: String {
         let used = memory.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .memory) }
         return ([used, Elapsed.text(Date().timeIntervalSince(since))].compactMap { $0 }).joined(separator: " · ")
@@ -29,7 +40,7 @@ struct BoxInfo: Equatable {
 /// A button at the foot of the sidebar that says how many of something are
 /// running, then its mark: "2 ◇◇". It opens a popover with them.
 final class CountButton: NSView {
-    enum Mark { case box, tasks }
+    enum Mark { case box, screen, tasks }
 
     var onClick: (() -> Void)?
     var count = 0 { didSet { if oldValue != count { refresh() } } }
@@ -85,6 +96,7 @@ final class CountButton: NSView {
         let centre = NSPoint(x: place.midX, y: bounds.midY)
         switch mark {
         case .box: Chrome.draw("cube", at: centre, color: color)
+        case .screen: Chrome.drawScreenBox(at: centre, color: color)
         case .tasks:
             // Two of the symbol's own diamonds, so the line matches the rest.
             Chrome.draw("rhombus", at: NSPoint(x: centre.x - 3, y: centre.y), color: color)
@@ -121,6 +133,8 @@ final class BoxesList: NSView {
     private static let padding: CGFloat = 6
     private static let most: CGFloat = 420
 
+    /// Whether these have screens of their own.
+    var graphical = false
     var onSelect: ((String) -> Void)?
     var onStop: ((String) -> Void)?
     var boxes: [BoxInfo] = [] { didSet { if oldValue != boxes { needsDisplay = true; describe() } } }
@@ -176,7 +190,8 @@ final class BoxesList: NSView {
             }
             let inner = whole.insetBy(dx: 8, dy: 0)
             let color = isHovered ? theme.ink : theme.secondary
-            Chrome.draw("cube", at: NSPoint(x: inner.minX + 7, y: inner.midY), color: color)
+            let mark = NSPoint(x: inner.minX + 7, y: inner.midY)
+            if graphical { Chrome.drawScreenBox(at: mark, color: color) } else { Chrome.draw("cube", at: mark, color: color) }
             let left = inner.minX + 24
             var right = inner.maxX
             if isHovered {

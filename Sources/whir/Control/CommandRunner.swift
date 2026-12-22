@@ -33,7 +33,10 @@ final class CommandRunner {
                 }
                 client.answer(response)
             } catch let error as CommandError {
-                client.answer(ControlResponse(status: error.status.rawValue, error: error.message))
+                var response = ControlResponse(status: error.status.rawValue, error: error.report)
+                response.json = (try? JSONSerialization.data(withJSONObject: error.parts, options: [.sortedKeys, .withoutEscapingSlashes]))
+                    .map { String(decoding: $0, as: UTF8.self) }
+                client.answer(response)
             } catch {
                 client.answer(ControlResponse(status: 1, error: error.localizedDescription))
             }
@@ -45,10 +48,59 @@ final class CommandRunner {
         let name = arguments.next() ?? ""
         let call = Call(request: request, client: client)
         if name == "browser" { return try await browser(&arguments, call) }
+        if name == "gbox" { return try await gbox(&arguments, call) }
         if name == "worktree" { return try await worktree(&arguments, call) }
         if let reply = try await pane(name, &arguments, call) { return reply }
         if let text = try await develop?(request.arguments, request) { return Reply(text: text) }
         throw CommandError("no command called '\(name)'; see `jet help`", status: .usage)
+    }
+
+    /// The parts of `jet gbox` that need the app: it runs the ones in panes.
+    private func gbox(_ arguments: inout Arguments, _ call: Call) async throws -> Reply {
+        let action = arguments.next()
+        if let action, ["do", "snapshot", "setup"].contains(action) { return try await gboxAgent(action, &arguments) }
+        let force = arguments.flag("--force")
+        guard let name = arguments.next(), Boxes.isName(name) else { throw CommandError("which gbox?", status: .usage) }
+        try arguments.finish()
+        switch action {
+        case "open":
+            return Reply(text: try tabs.openScreen(name, beside: try stage(here(call))))
+        case "stop":
+            guard let box = GBox.running[name] else { throw CommandError("\(name) isn't running in this Jet") }
+            if force { box.turnOff() } else { box.shutDown() }
+            return Reply(text: "")
+        default:
+            throw CommandError("see jet gbox help", status: .usage)
+        }
+    }
+
+    /// Seeing and using the desktop inside a gbox.
+    private func gboxAgent(_ action: String, _ arguments: inout Arguments) async throws -> Reply {
+        let interactive = arguments.flag("--interactive")
+        let wantsSnapshot = arguments.flag("--snapshot")
+        guard let name = arguments.next(), Boxes.isName(name) else { throw CommandError("which gbox?", status: .usage) }
+        guard let box = GBox.running[name] else { throw CommandError("\(name) isn't running in this Jet") }
+        let steps = action == "do" ? arguments.steps() : []
+        if action != "do" { try arguments.finish() }
+        if action == "setup" {
+            return Reply(text: "In \(name), open Terminal and run this once:\n\n\(GBoxAgent.setup)")
+        }
+        if action == "do", steps.isEmpty { throw CommandError("say what to do: open Text Editor , type hello , press enter", status: .usage) }
+
+        // As long as its waits could take, and a while more.
+        let waits = steps.filter { $0.first == "wait" }.reduce(0.0) { total, step in
+            total + (step.firstIndex(of: "--timeout").flatMap { step.indices.contains($0 + 1) ? Double(step[$0 + 1]) : nil } ?? 30)
+        }
+        let request: [String: Any] = [
+            "steps": steps, "snapshot": action == "snapshot" || wantsSnapshot, "interactive": interactive,
+        ]
+        let answer = try await box.ask(try JSONSerialization.data(withJSONObject: request), timeout: min(waits, 3600) + 30)
+        guard let said = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any] else {
+            throw CommandError("\(name)'s agent said something unreadable")
+        }
+        if let error = said["error"] as? String { throw CommandError(error) }
+        let text = said["text"] as? String ?? ""
+        return Reply(text: text, json: ["text": text])
     }
 
     struct Call {

@@ -54,10 +54,10 @@ enum BoxCommand {
             case let word?: throw CommandError("there is no 'box \(word)'; see jet box help", status: .usage)
             }
         } catch let error as CommandError {
-            FileHandle.standardError.write(Data("whir: \(error.message)\n".utf8))
+            FileHandle.standardError.write(Data("jet: \(error.message)\n".utf8))
             return error.status.rawValue
         } catch {
-            FileHandle.standardError.write(Data("whir: \(error.localizedDescription)\n".utf8))
+            FileHandle.standardError.write(Data("jet: \(error.localizedDescription)\n".utf8))
             return 1
         }
     }

@@ -11,9 +11,10 @@ final class PanelView: NSView {
     var reader: ReaderView? { content as? ReaderView }
     var project: ProjectView? { content as? ProjectView }
     var welcome: WelcomeView? { content as? WelcomeView }
+    var gbox: GBoxPane? { content as? GBoxPane }
     /// What it is, for commands and for saying what can't be done with it.
     var kind: String {
-        browser != nil ? "browser" : reader != nil ? "document" : project != nil ? "project" : welcome != nil ? "welcome" : "terminal"
+        gbox != nil ? "gbox" : browser != nil ? "browser" : reader != nil ? "document" : project != nil ? "project" : welcome != nil ? "welcome" : "terminal"
     }
     let header = PanelHeader()
     private var findBar: FindBar?
@@ -67,6 +68,7 @@ final class PanelView: NSView {
             return .init(title: reader.title, detail: reader.problem == "deleted" ? "Deleted from \(folder)" : folder, program: "document")
         }
         if let welcome { return .init(title: welcome.title, program: "welcome") }
+        if let gbox { return .init(title: gbox.title, program: "gbox") }
         guard let terminal else { return .init() }
         let path = short(terminal.session.workingDirectory() ?? "")
         let title = terminal.programTitle ?? terminal.title

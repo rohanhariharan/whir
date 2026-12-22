@@ -1,5 +1,9 @@
+#if canImport(AppKit)
 import AppKit
 import QuartzCore
+#else
+import Foundation
+#endif
 
 /// How far along a program says it is (OSC 9;4).
 struct TerminalProgress: Equatable {
@@ -10,6 +14,7 @@ struct TerminalProgress: Equatable {
     var fraction: Double?
 }
 
+#if canImport(AppKit)
 /// A thin line along the top of a pane: filled as far as the program is, or
 /// sliding back and forth while it can't say. Red once it failed, grey while
 /// it is paused.
@@ -71,3 +76,4 @@ final class ProgressLine: CALayer {
         fill.add(slide, forKey: "slide")
     }
 }
+#endif

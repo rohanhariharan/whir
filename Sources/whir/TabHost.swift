@@ -110,6 +110,11 @@ final class TabHost: NSView {
         sidebar.onOpenRemote = { [weak self] in self?.chooseComputer() }
         sidebar.onOpenProject = { [weak self] in self?.openProject() }
         sidebar.onSelectAgent = { [weak self] id in self?.revealAgent(id) }
+        sidebar.onSelectScreen = { [weak self] name in self?.showScreen(name) }
+        sidebar.onStopScreen = { [weak self] name in
+            GBoxCommand.shutDown(name)
+            self?.refresh()
+        }
         sidebar.onSelectBox = { [weak self] name in self?.connect(to: Boxes.host(name)) }
         sidebar.onStopBox = { [weak self] name in
             // It takes a moment to stop, so not on the main thread.
@@ -941,6 +946,10 @@ final class TabHost: NSView {
             let room = place.session.room(beside: place.panel)
             return place.session.split(room.panel, axis: room.axis, content: terminal)
         }
+        model.openScreen = { [weak self] name in
+            guard let self, let place = self.find(pane: id) else { return }
+            try self.openScreen(name, beside: place)
+        }
         model.showPane = { [weak self] panel in self?.find(pane: panel.id)?.session.focus(panel) }
         model.finish = { [weak self] in
             if let place = self?.find(pane: id) { place.session.close(place.panel) }
@@ -1008,6 +1017,7 @@ final class TabHost: NSView {
         }
         sidebar.activeWorkspace = activeWorkspace
         sidebar.boxes = BoxInfo.running
+        sidebar.screens = BoxInfo.graphical
         sidebar.tasks = tasks.map { TaskInfo(id: $0.panel.id, title: $0.title, command: $0.command, time: $0.time, state: $0.state) }
         sidebar.newVersion = MainActor.assumeIsolated { Updates.shared.available }
         let agents = self.agents

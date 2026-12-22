@@ -12,7 +12,7 @@ enum Doctor {
 
     static func run(json: Bool) -> Int32 {
         let environment = ProcessInfo.processInfo.environment
-        var findings = [Finding(text: "this is whir \(Client.name(of: Client.version))")]
+        var findings = [Finding(text: "this is jet \(Client.name(of: Client.version))")]
         func good(_ text: String) { findings.append(Finding(text: text)) }
         func bad(_ text: String) { findings.append(Finding(ok: false, text: text)) }
 

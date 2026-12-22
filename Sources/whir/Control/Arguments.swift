@@ -13,6 +13,26 @@ struct CommandError: Error {
 
     var message: String
     var status: Status
+    /// What was there instead.
+    var found: String?
+    /// What to try next.
+    var hint: String?
+    /// Which step of several it was.
+    var step: Int?
+
+    /// All of it, for a person to read.
+    var report: String {
+        [message, found, hint.map { "try: \($0)" }].compactMap { $0 }.joined(separator: "\n")
+    }
+
+    /// The same in parts, for a program.
+    var parts: [String: Any] {
+        var parts: [String: Any] = ["error": message]
+        parts["found"] = found
+        parts["try"] = hint
+        parts["step"] = step
+        return parts
+    }
 
     init(_ message: String, status: Status = .failed) {
         self.message = message

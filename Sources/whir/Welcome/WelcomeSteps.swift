@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct WelcomeSteps: View {
     @ObservedObject var model: Welcome
@@ -29,12 +30,14 @@ struct WelcomeSteps: View {
         .tint(Color(theme.cursor))
     }
 
-    /// The agents while they are the subject, and Jet itself otherwise.
+    /// What the step is about: the agents, the two kinds of box, or Jet itself.
     @ViewBuilder
     private var picture: some View {
         ZStack(alignment: .leading) {
             if model.step == .agents, let rows = model.rows {
                 AgentWheel(agents: rows.map(\.agent), chosen: model.chosen).transition(.opacity)
+            } else if [.boxes, .kernel, .screen].contains(model.step) {
+                BoxPictures(theme: theme).transition(.opacity)
             } else if let icon = AppIcon.current.picture, model.rows != nil {
                 Image(nsImage: icon)
                     .resizable()
@@ -51,8 +54,11 @@ struct WelcomeSteps: View {
     private var steps: some View {
         ZStack(alignment: .topLeading) {
             switch model.step {
-            case .agents: AgentStep(model: model, theme: theme).transition(slide(from: -1))
-            case .bookmarks: BookmarkStep(model: model, theme: theme).transition(slide(from: 1))
+            case .agents: AgentStep(model: model, theme: theme).transition(slide)
+            case .boxes: BoxStep(theme: theme).transition(slide)
+            case .kernel: KernelStep(theme: theme).transition(slide)
+            case .screen: ScreenStep(model: model, theme: theme).transition(slide)
+            case .bookmarks: BookmarkStep(model: model, theme: theme).transition(slide)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -61,17 +67,209 @@ struct WelcomeSteps: View {
 
     private var buttons: some View {
         HStack {
-            Button(model.step == .agents ? "Skip" : "Back") { if model.step == .agents { model.skip() } else { model.back() } }
-                .buttonStyle(StepButton(theme: theme))
-            Spacer()
-            Button(model.step == .agents ? "Next" : "Start Using Jet") { model.next() }
-                .buttonStyle(StepButton(theme: theme, isMain: true))
+            switch model.step {
+            case .agents:
+                quiet("Skip", model.skip)
+                Spacer()
+                main("Next", model.next)
+            case .boxes:
+                quiet("Back", model.back)
+                Spacer()
+                Button("Later") { model.later() }.buttonStyle(StepButton(theme: theme)).padding(.trailing, 6)
+                main("Set Up Now", model.next)
+            case .kernel:
+                quiet("Back", model.back)
+                Spacer()
+                main("Continue", model.next)
+            case .screen:
+                quiet("Back", model.back)
+                Spacer()
+                Button("Later") { model.later() }.buttonStyle(StepButton(theme: theme)).padding(.trailing, 6)
+                main("Create and Start", model.next)
+                    .disabled(model.installer == nil)
+                    .opacity(model.installer == nil ? 0.4 : 1)
+            case .bookmarks:
+                quiet("Back", model.back)
+                Spacer()
+                main("Start Using Jet", model.next)
+            }
         }
     }
 
+    private func quiet(_ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(title, action: action).buttonStyle(StepButton(theme: theme))
+    }
+
+    private func main(_ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(title, action: action).buttonStyle(StepButton(theme: theme, isMain: true))
+    }
+
     /// Steps come from the side they live on, and leave the same way.
-    private func slide(from side: CGFloat) -> AnyTransition {
-        still ? .opacity : .offset(x: side * 44).combined(with: .opacity)
+    private var slide: AnyTransition {
+        still ? .opacity : .offset(x: model.isForward ? 44 : -44).combined(with: .opacity)
+    }
+}
+
+// MARK: - Boxes
+
+/// A box, and a box with a screen.
+private struct BoxPictures: View {
+    let theme: Theme
+
+    var body: some View {
+        HStack(spacing: 22) {
+            cube
+            ZStack(alignment: .bottomTrailing) {
+                cube.padding(.trailing, 9).padding(.bottom, 5)
+                Image(systemName: "display")
+                    .font(.system(size: 22, weight: .regular))
+                    .padding(2)
+                    .background(Color(theme.pane), in: .rect(cornerRadius: 4))
+            }
+        }
+        .foregroundStyle(Color(theme.ink))
+        .accessibilityHidden(true)
+    }
+
+    private var cube: some View {
+        Image(systemName: "cube").font(.system(size: 42, weight: .light))
+    }
+}
+
+private struct BoxStep: View {
+    let theme: Theme
+
+    var body: some View {
+        StepText(
+            title: "Set up boxes and gboxes",
+            detail: "A box is a small Linux computer for an agent, with one folder of yours inside. "
+                + "A gbox is a whole Linux desktop in a pane, which an agent can see and use.",
+            theme: theme
+        )
+    }
+}
+
+private struct KernelStep: View {
+    let theme: Theme
+    @StateObject private var model = BoxSettingsModel()
+    @State private var cpus = Preferences.boxCPUs
+    @State private var memory = Preferences.boxMemory
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            StepText(
+                title: "Choose a kernel for boxes",
+                detail: "New boxes start with it. One you don’t download now is fetched when the first box needs it.",
+                theme: theme
+            )
+            if let reason = Boxes.unavailable {
+                Text("Boxes can’t run on this Mac: \(reason).").font(.system(size: 12)).foregroundStyle(Color(theme.waiting))
+            } else {
+                Rows(theme: theme, items: model.rows) { row in kernel(row) }
+                if let problem = model.problem {
+                    Text(problem).font(.system(size: 11.5)).foregroundStyle(Color(theme.waiting)).padding(.top, 6)
+                }
+                HStack(spacing: 20) {
+                    Choice(title: "Processors", value: $cpus, choices: [1, 2, 4, 6, 8].filter { $0 <= ProcessInfo.processInfo.activeProcessorCount }) { "\($0)" }
+                    Choice(title: "Memory", value: $memory, choices: [1024, 2048, 4096, 8192].filter { $0 <= Int(ProcessInfo.processInfo.physicalMemory >> 20) / 2 }) { "\($0 / 1024) GB" }
+                }
+                .padding(.top, 14)
+                .onChange(of: cpus) { _, value in Preferences.boxCPUs = value }
+                .onChange(of: memory) { _, value in Preferences.boxMemory = value }
+            }
+        }
+        .onAppear { model.load() }
+    }
+
+    private func kernel(_ row: BoxSettingsModel.KernelRow) -> some View {
+        HStack(spacing: 11) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name).font(.system(size: 13, weight: .medium)).foregroundStyle(Color(theme.ink))
+                Text(row.note).font(.system(size: 11.5)).foregroundStyle(Color(theme.secondary)).lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            if let done = model.downloading[row.id] {
+                ProgressView(value: done).frame(width: 70).padding(.trailing, 4)
+            } else if model.chosen == row.id {
+                Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(theme.ink)).padding(.trailing, 8).accessibilityLabel("Chosen")
+                if !row.isHere { Button("Download") { model.download(row.id) }.buttonStyle(RowButton(theme: theme)) }
+            } else {
+                Button("Use") { model.choose(row.id) }.buttonStyle(RowButton(theme: theme))
+            }
+        }
+        .frame(minHeight: 50)
+    }
+}
+
+private struct ScreenStep: View {
+    @ObservedObject var model: Welcome
+    let theme: Theme
+    @State private var isChoosing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            StepText(
+                title: "Add a graphical box",
+                detail: "Choose a Linux installer for arm64. It starts beside this page, and you install it as you would on any computer.",
+                theme: theme
+            )
+            VStack(spacing: 0) {
+                HStack(spacing: 11) {
+                    Text(model.installer?.lastPathComponent ?? "No installer chosen")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color(model.installer == nil ? theme.secondary : theme.ink))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 8)
+                    Button("Choose ISO…") { isChoosing = true }.buttonStyle(RowButton(theme: theme))
+                }
+                .frame(height: 46)
+                HStack(spacing: 11) {
+                    Text("Name").font(.system(size: 13)).foregroundStyle(Color(theme.secondary))
+                    TextField("linux", text: $model.screenName)
+                        .textFieldStyle(.plain)
+                        .multilineTextAlignment(.trailing)
+                        .font(Font(Fonts.mono(size: 12.5)))
+                }
+                .padding(.trailing, 4)
+                .frame(height: 40)
+            }
+            .padding(.leading, 13)
+            .padding(.trailing, 9)
+            .background(Color(theme.chrome), in: .rect(cornerRadius: 10))
+            HStack(spacing: 16) {
+                Choice(title: "Processors", value: $model.screenCPUs, choices: [2, 4, 6, 8, 12].filter { $0 <= ProcessInfo.processInfo.activeProcessorCount }) { "\($0)" }
+                Choice(title: "Memory", value: $model.screenMemory, choices: [2, 4, 8, 16].filter { $0 <= Int(ProcessInfo.processInfo.physicalMemory >> 30) / 2 }) { "\($0) GB" }
+                Choice(title: "Disk", value: $model.screenDisk, choices: [32, 64, 128, 256]) { "\($0) GB" }
+            }
+            .padding(.top, 14)
+            Link("Get Debian for arm64", destination: URL(string: "https://www.debian.org/distrib/netinst")!)
+                .font(.system(size: 12))
+                .padding(.top, 12)
+            if let problem = model.screenProblem {
+                Text(problem).font(.system(size: 11.5)).foregroundStyle(Color(theme.waiting)).padding(.top, 8)
+            }
+        }
+        .fileImporter(isPresented: $isChoosing, allowedContentTypes: [UTType(filenameExtension: "iso") ?? .data]) { result in
+            if case let .success(url) = result { model.installer = url }
+        }
+    }
+}
+
+/// A named menu of a few values.
+private struct Choice: View {
+    let title: String
+    @Binding var value: Int
+    let choices: [Int]
+    let label: (Int) -> String
+
+    var body: some View {
+        Picker(title, selection: $value) {
+            ForEach(choices, id: \.self) { Text(label($0)).tag($0) }
+        }
+        .font(.system(size: 12))
+        .fixedSize()
     }
 }
 

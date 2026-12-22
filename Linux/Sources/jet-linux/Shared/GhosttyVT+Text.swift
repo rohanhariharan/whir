@@ -1,0 +1,1 @@
+../../../../Sources/whir/Terminal/GhosttyVT+Text.swift

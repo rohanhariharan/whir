@@ -4,7 +4,9 @@ import SwiftUI
 /// What the first pane knows: which step it is on and how each agent is doing.
 @MainActor
 final class Welcome: ObservableObject {
-    enum Step: Int { case agents, bookmarks }
+    /// In the order they are gone through; `kernel` and `screen` only for
+    /// someone who chose to set boxes up.
+    enum Step: Int { case agents, boxes, kernel, screen, bookmarks }
 
     struct Row: Identifiable, Equatable {
         enum State: Equatable { case missing, new, under(Introduction.Progress), done }
@@ -14,6 +16,17 @@ final class Welcome: ObservableObject {
     }
 
     @Published private(set) var step = Step.agents
+    /// Which way the last move went, for the side the next step comes from.
+    private(set) var isForward = true
+    /// The graphical box being described.
+    @Published var installer: URL?
+    @Published var screenName = "linux"
+    @Published var screenCPUs = min(6, ProcessInfo.processInfo.activeProcessorCount)
+    @Published var screenMemory = min(8, Int(ProcessInfo.processInfo.physicalMemory >> 30) / 2)
+    @Published var screenDisk = 64
+    @Published private(set) var screenProblem: String?
+    /// Opens the new one beside this page.
+    var openScreen: ((String) throws -> Void)?
     /// Every agent Jet knows, those on this Mac first. Nil while still looking.
     @Published private(set) var rows: [Row]?
     @Published var bookmarks: [Bookmark] = []
@@ -113,9 +126,20 @@ final class Welcome: ObservableObject {
     /// A prompt is waiting to be sent, so Return is meant for it.
     var isIntroducing: Bool { !introductions.isEmpty }
 
+    private func go(_ to: Step) {
+        isForward = to.rawValue > step.rawValue
+        step = to
+    }
+
     func next() {
         Preferences.isWelcomed = true
-        if step == .agents { step = .bookmarks } else { finish?() }
+        switch step {
+        case .agents: go(.boxes)
+        case .boxes: go(.kernel)
+        case .kernel: go(.screen)
+        case .screen: createScreen()
+        case .bookmarks: finish?()
+        }
     }
 
     func skip() {
@@ -123,7 +147,32 @@ final class Welcome: ObservableObject {
         finish?()
     }
 
-    func back() { step = .agents }
+    /// Boxes can wait; on to what is left.
+    func later() { go(.bookmarks) }
+
+    func back() {
+        switch step {
+        case .agents: break
+        case .boxes: go(.agents)
+        case .kernel: go(.boxes)
+        case .screen: go(.kernel)
+        case .bookmarks: go(.boxes)
+        }
+    }
+
+    /// Make it and start its installer. Without one there is nothing to make.
+    private func createScreen() {
+        guard let installer else { return }
+        let name = screenName.trimmingCharacters(in: .whitespaces)
+        do {
+            try GBoxCommand.make(name, iso: installer.path, cpus: screenCPUs, memory: screenMemory * 1024, disk: screenDisk, folder: nil)
+            try openScreen?(name)
+            screenProblem = nil
+            go(.bookmarks)
+        } catch {
+            screenProblem = (error as? CommandError)?.message ?? error.localizedDescription
+        }
+    }
 }
 
 /// The pane itself.

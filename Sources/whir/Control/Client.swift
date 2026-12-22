@@ -23,6 +23,9 @@ enum Client {
             return Doctor.run(json: json != nil)
         case "box":
             return BoxCommand.run(Array(words.dropFirst()), json: json != nil)
+        // What only the app can do goes to it, like any other command.
+        case "gbox" where !["do", "snapshot", "setup"].contains(words.dropFirst().first ?? ""):
+            return GBoxCommand.run(Array(words.dropFirst()), json: json != nil)
         case "guide":
             print(guide)
             return 0
@@ -44,16 +47,16 @@ enum Client {
             input: wantsInput ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) : nil
         )
         signal(SIGPIPE, SIG_IGN)
-        guard let fd = Control.connect(to: Control.socketPath) else { return fail("Jet isn't running", 1) }
+        guard let fd = Control.connect(to: Control.socketPath) else { return fail("Jet isn't running\ntry: open Jet, then run this again", 1) }
         defer { close(fd) }
         guard var line = try? JSONEncoder().encode(request) else { return 1 }
         line.append(0x0a)
-        guard Control.write(line, to: fd) else { return fail("Jet closed before answering", 1) }
+        guard Control.write(line, to: fd) else { return fail(Self.gone, 1) }
         var rest = Data(), last: ControlResponse?
         while last == nil {
             guard let answer = Control.readLine(from: fd, limit: 256 * 1024 * 1024, rest: &rest),
                   let response = try? JSONDecoder().decode(ControlResponse.self, from: answer)
-            else { return fail("Jet closed before answering", 1) }
+            else { return fail(Self.gone, 1) }
             guard response.more == true else { last = response; break }
             // Straight out, for whoever is at the other end of a pipe. They may
             // have heard enough.
@@ -64,14 +67,20 @@ enum Client {
         if words.first == "events", response.error == nil { return response.status }
 
         if let error = response.error {
-            if json != nil, let data = try? JSONEncoder().encode(["error": error]) { print(String(decoding: data, as: UTF8.self)) }
+            // In parts if the app sent it so; an older one sends only the words.
+            if json != nil {
+                let plain = (try? JSONEncoder().encode(["error": error])).map { String(decoding: $0, as: UTF8.self) }
+                print(response.json ?? plain ?? "{}")
+            }
             return fail(error, response.status)
         }
         let text = json != nil ? response.json ?? "{}" : response.text
         if !text.isEmpty { print(text) }
-        if let note = response.note { FileHandle.standardError.write(Data("whir: \(note)\n".utf8)) }
+        if let note = response.note { FileHandle.standardError.write(Data("jet: \(note)\n".utf8)) }
         return response.status
     }
+
+    private static let gone = "Jet closed before answering: it quit or crashed while working on this\ntry: open Jet again, then `jet doctor`"
 
     /// One question, for the commands that mostly look around by themselves.
     static func ask(_ words: [String], at path: String = Control.socketPath) -> ControlResponse? {
@@ -114,14 +123,14 @@ enum Client {
         if wantsJSON {
             printJSON(running.map { version.merging(["running": $0]) { $1 } } ?? version)
         } else {
-            print("whir \(name(of: version))")
+            print("jet \(name(of: version))")
             if let running, name(of: running) != name(of: version) { print("running: \(name(of: running))") }
         }
         return 0
     }
 
     private static func fail(_ message: String, _ status: Int32) -> Int32 {
-        FileHandle.standardError.write(Data("whir: \(message)\n".utf8))
+        FileHandle.standardError.write(Data("jet: \(message)\n".utf8))
         return status
     }
 
@@ -197,6 +206,7 @@ enum Client {
       worktree remove <branch>              if nothing would be lost
             --discard
       box                                   Linux VMs with one folder inside; see jet box help
+      gbox                                  graphical boxes, computers with a screen; see jet gbox help
       screenshot [pane] [file.png]          prints where it was saved
       focus <pane>|left|right|up|down       move the keyboard
       focus waiting                         go to the next agent that needs an answer
@@ -260,6 +270,7 @@ enum Client {
       press <key>                       enter, tab, escape, down, cmd-a ...
       scroll up|down|top|bottom|<element>
       wait [--text words] [--element x] [--gone x] [--url part] [--timeout seconds]
+      ads [on|off]                      block ads in this pane, or let them through
       wait --change [element]           until what it says changes; numbers alone don't
                                         count unless you name the element
       eval <javascript|-> [--timeout seconds]

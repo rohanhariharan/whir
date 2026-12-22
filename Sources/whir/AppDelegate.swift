@@ -159,7 +159,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tabs.endEverything()
             if Keeping.isOn { Layout.forget() }
         }
-        return .terminateNow
+        return shutDownBoxes()
+    }
+
+    /// A gbox in a pane can't outlive Jet, so each is asked to shut down, and
+    /// given a while to.
+    private func shutDownBoxes() -> NSApplication.TerminateReply {
+        guard !GBox.running.isEmpty else { return .terminateNow }
+        var answered = false
+        let leave = {
+            guard !answered else { return }
+            answered = true
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        GBox.onAllStopped = leave
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { leave() } }
+        GBox.running.values.forEach { $0.shutDown() }
+        return .terminateLater
     }
 
     /// With keeping off, restarting ends whatever is running.

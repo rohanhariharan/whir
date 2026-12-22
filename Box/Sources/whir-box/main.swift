@@ -40,6 +40,7 @@ enum Helper {
             switch command {
             case "prepare": try await prepare(options)
             case "run": try await run(options)
+            case "desktop": try await Desktop.run(options)
             default: return fail("there is no command \(command)")
             }
             return 0

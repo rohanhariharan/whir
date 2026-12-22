@@ -93,6 +93,21 @@ enum Chrome {
         ))
     }
 
+    /// A box with a small monitor in its corner: a box with a screen.
+    static func drawScreenBox(at centre: NSPoint, color: NSColor) {
+        let badge = NSRect(x: centre.x, y: centre.y, width: 11, height: 10)
+        NSGraphicsContext.saveGraphicsState()
+        // The box stops short of the monitor, so their lines don't cross.
+        // Every view that draws this is flipped, so the corner is the lower one.
+        let around = NSBezierPath(rect: NSRect(x: centre.x - 14, y: centre.y - 14, width: 28, height: 28))
+        around.append(NSBezierPath(rect: badge))
+        around.windingRule = .evenOdd
+        around.addClip()
+        draw("cube", at: NSPoint(x: centre.x - 1.5, y: centre.y - 1.5), color: color)
+        NSGraphicsContext.restoreGraphicsState()
+        draw("display", at: NSPoint(x: badge.midX, y: badge.midY), pointSize: 8, color: color)
+    }
+
     /// To the nearest pixel on a Retina screen.
     private static func half(_ value: CGFloat) -> CGFloat { (value * 2).rounded() / 2 }
 
@@ -167,8 +182,8 @@ final class ChromeButton: NSView {
     var onClick: (() -> Void)?
     /// Shown on a right-click or Control-click.
     var contextMenu: (() -> NSMenu?)?
-    private let symbol: String
-    private let label: String
+    var symbol: String { didSet { needsDisplay = true } }
+    var label: String { didSet { name() } }
     /// Drawn at this size rather than fitted, as at the foot of the sidebar.
     var pointSize: CGFloat?
     /// Something behind this button needs attention.

@@ -1,4 +1,8 @@
+#if canImport(AppKit)
 import AppKit
+#else
+import Foundation
+#endif
 import GhosttyVt
 
 /// Getting around the history, and text in and out.

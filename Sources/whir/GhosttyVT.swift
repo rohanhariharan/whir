@@ -1,4 +1,8 @@
+#if canImport(AppKit)
 import AppKit
+#else
+import Foundation
+#endif
 import GhosttyVt
 
 /// libghostty-vt, wrapped. This owns the terminal: bytes go in through
@@ -163,6 +167,7 @@ final class GhosttyVT {
         if let terminal { ghostty_terminal_free(terminal) }
     }
 
+#if canImport(AppKit)
     /// The colours a program gets when it asks for "red" or for the default, and
     /// the answer when it queries the background to pick a light or dark theme.
     func setColors(_ theme: Theme) {
@@ -183,6 +188,7 @@ final class GhosttyVT {
         ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &pane)
         ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &cursor)
     }
+#endif
 
     /// A colour the program set over the theme's, or nil while it is the theme's.
     private func chosen(_ now: GhosttyTerminalData, usual: GhosttyTerminalData) -> SIMD4<Float>? {

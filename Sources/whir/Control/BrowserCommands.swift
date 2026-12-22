@@ -6,6 +6,33 @@ extension CommandRunner {
         if name == "open" { return try await open(&arguments, call) }
 
         let (id, browser) = try target(&arguments, call)
+        do {
+            return try await command(name, &arguments, call, id, browser)
+        } catch var error as CommandError where error.status != .usage && error.found == nil {
+            let page = [browser.title, browser.address].filter { !$0.isEmpty }.joined(separator: " — ")
+            error.found = page.isEmpty ? "page: nothing is open in \(id)" : "page: \(page)"
+            error.hint = Self.hint(for: error, in: id)
+            throw error
+        }
+    }
+
+    private static func hint(for error: CommandError, in pane: String) -> String? {
+        let message = error.message
+        func says(_ words: String...) -> Bool { words.contains { message.contains($0) } }
+        if says("not on this page any more", "nothing matches", "elements; use a ref", "but hidden", "covered by", "not a ref or") {
+            return "`jet browser snapshot \(pane)` for what is there now, with fresh refs"
+        }
+        if says("is disabled") { return "fill in what the page asks for first, or `jet browser snapshot \(pane)`" }
+        if says("nothing after") { return "`jet browser text \(pane)` for what it says now, or a longer --timeout" }
+        if says("didn't answer", "still loading") { return "a longer --timeout, or `jet browser reload \(pane)`" }
+        if says("nothing is open") { return "`jet browser goto \(pane) <address>`" }
+        if says("has the cursor") { return "`jet browser click \(pane) <field>`, then type" }
+        return nil
+    }
+
+    private func command(
+        _ name: String, _ arguments: inout Arguments, _ call: Call, _ id: String, _ browser: BrowserView
+    ) async throws -> Reply {
         let wantsSnapshot = arguments.flag("--snapshot")
         let accept = arguments.flag("--accept")
 
@@ -54,11 +81,28 @@ extension CommandRunner {
                     let reply = try await self.browser(&words, call)
                     asked += (reply.json as? [String: Any])?["dialogs"] as? [String] ?? []
                 } catch let error as CommandError {
-                    throw CommandError("step \(number + 1) (\(step.joined(separator: " "))): \(error.message)", status: error.status)
+                    // As it would be typed, so it is clear where the words end.
+                    let typed = step.map { $0.contains(" ") ? "\"\($0)\"" : $0 }.joined(separator: " ")
+                    var failed = error
+                    failed.message = "step \(number + 1) (\(typed)): \(error.message)"
+                    failed.step = number + 1
+                    throw failed
                 }
             }
             return try await report(id, browser, asked: asked, accepted: accept, snapshot: wantsSnapshot)
 
+        case "ads":
+            let way = arguments.next()
+            try arguments.finish()
+            if let way {
+                guard ["on", "off"].contains(way) else { throw CommandError("say on or off", status: .usage) }
+                guard way == "off" || Preferences.blocksAds else {
+                    throw CommandError("ad blocking is off in Jet's settings, under Behavior")
+                }
+                _ = try await browser.drive(accepting: false) { browser.block(ads: way == "on") }
+            }
+            let state = browser.blocksAds ? "blocked" : "allowed"
+            return Reply(text: "ads are \(state) in \(id)", json: ["pane": id, "blocked": browser.blocksAds])
         case "snapshot":
             let interactive = arguments.flag("--interactive")
             try arguments.finish()
@@ -111,7 +155,11 @@ extension CommandRunner {
                let data = try? JSONSerialization.data(withJSONObject: result, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes]) {
                 text = String(decoding: data, as: UTF8.self)
             }
-            return Reply(text: ([text] + asked.map(Self.describe(accept))).filter { !$0.isEmpty }.joined(separator: "\n"), json: result)
+            var reply = Reply(text: ([text] + asked.map(Self.describe(accept))).filter { !$0.isEmpty }.joined(separator: "\n"), json: result)
+            if result is NSNull, !code.contains("return"), code.contains(";") || code.contains("\n") {
+                reply.note = "nothing came back: several statements need a `return`"
+            }
+            return reply
 
         case "wait":
             let timeout = try arguments.number("--timeout") ?? 30
@@ -131,16 +179,31 @@ extension CommandRunner {
             if text == nil, element == nil, gone == nil, address == nil, !change {
                 try await browser.waitForLoad(timeout: timeout)
             } else {
-                let _: Bool = try await poll(every: 0.15, timeout: timeout, call) {
+                // Which of the things asked for is still not so.
+                var missing = "the page never settled"
+                do { let _: Bool = try await poll(every: 0.15, timeout: timeout, call) {
                     if let failure = browser.failure { throw CommandError(failure) }
                     guard !browser.web.isLoading || browser.web.url != nil else { return nil }
-                    if let address, !browser.address.contains(address) { return nil }
+                    if let address, !browser.address.contains(address) {
+                        missing = "the address never had \"\(address)\" in it"
+                        return nil
+                    }
                     do {
-                        if let text, (try await browser.call("text", "") as? String)?.contains(text) != true { return nil }
-                        if let element, try await browser.call("has", element) as? Bool != true { return nil }
-                        if let gone, try await browser.call("has", gone) as? Bool != false { return nil }
+                        if let text, (try await browser.call("text", "") as? String)?.contains(text) != true {
+                            missing = "\"\(text)\" never appeared"
+                            return nil
+                        }
+                        if let element, try await browser.call("has", element) as? Bool != true {
+                            missing = "nothing visible matched \(element)"
+                            return nil
+                        }
+                        if let gone, try await browser.call("has", gone) as? Bool != false {
+                            missing = "\(gone) never went away"
+                            return nil
+                        }
                         if change {
                             let now = try await reading(browser, watched)
+                            missing = watched.isEmpty ? "nothing but numbers changed" : "\(watched) didn't change"
                             if now == before { return nil }
                             // Then give the rest of it a moment to arrive, but not
                             // for ever on a page that never stops.
@@ -150,6 +213,10 @@ extension CommandRunner {
                         }
                     } catch let error as CommandError where error.status == .interrupted { return nil }
                     return true
+                }
+                } catch var error as CommandError where error.status == .timeout {
+                    error.message += ": " + missing
+                    throw error
                 }
             }
             return try await report(id, browser, asked: [], accepted: false, snapshot: wantsSnapshot)

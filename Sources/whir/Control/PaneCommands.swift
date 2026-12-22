@@ -88,6 +88,8 @@ extension CommandRunner {
                         words += ["project", ((project.repository?.root ?? project.folder) as NSString).abbreviatingWithTildeInPath]
                     } else if let reader = panel.reader {
                         words += ["document", (reader.file.path as NSString).abbreviatingWithTildeInPath]
+                    } else if let gbox = panel.gbox {
+                        words += ["gbox", gbox.title]
                     } else if panel.welcome != nil {
                         words.append("welcome")
                     } else {

@@ -158,6 +158,16 @@ enum Preferences {
         set { defaults.set(newValue, forKey: "whir.boxes.startForPanes") }
     }
 
+    static let adBlockingChanged = Notification.Name("whir.adBlockingChanged")
+
+    static var blocksAds: Bool {
+        get { defaults.object(forKey: "whir.browser.blocksAds") as? Bool ?? true }
+        set {
+            defaults.set(newValue, forKey: "whir.browser.blocksAds")
+            NotificationCenter.default.post(name: adBlockingChanged, object: nil)
+        }
+    }
+
     static var quitting: Quitting {
         get { defaults.string(forKey: quittingKey).flatMap(Quitting.init) ?? .ask }
         set { defaults.set(newValue.rawValue, forKey: quittingKey) }

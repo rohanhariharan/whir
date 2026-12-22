@@ -160,6 +160,22 @@ final class SidebarView: NSView, NSTextFieldDelegate {
             needsLayout = true
         }
     }
+    private let screensButton = CountButton(.screen, name: "graphical boxes running", label: "Graphical boxes")
+    private let screensList = BoxesList()
+    var onSelectScreen: ((String) -> Void)?
+    var onStopScreen: ((String) -> Void)?
+    private var screensPopover: Popover?
+    /// Linux computers with screens.
+    var screens: [BoxInfo] = [] {
+        didSet {
+            guard oldValue != screens else { return }
+            screensList.boxes = screens
+            screensButton.count = screens.count
+            screensPopover?.wanted = screensList.wanted
+            if screens.isEmpty { screensPopover?.close() }
+            needsLayout = true
+        }
+    }
     private let tasksButton = CountButton(.tasks, name: "background tasks", label: "Background tasks")
     private let tasksList = TasksList()
     private var tasksPopover: Popover?
@@ -178,7 +194,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
     private let footerHeight: CGFloat = 42
     /// The row for boxes and tasks, above the footer, while there are any.
     private let runningRow: CGFloat = ChromeButton.size + 4
-    private var hasRunningRow: Bool { !boxes.isEmpty || !tasks.isEmpty }
+    private var hasRunningRow: Bool { !boxes.isEmpty || !screens.isEmpty || !tasks.isEmpty }
     /// A newer Jet there is to get.
     var newVersion: String? {
         didSet {
@@ -241,6 +257,15 @@ final class SidebarView: NSView, NSTextFieldDelegate {
             self?.onSelectBox?(name)
         }
         boxesList.onStop = { [weak self] in self?.onStopBox?($0) }
+        screensList.graphical = true
+        screensButton.onClick = { [weak self] in self?.toggleScreens() }
+        screensList.onSelect = { [weak self] name in
+            self?.screensPopover?.close()
+            self?.onSelectScreen?(name)
+        }
+        screensList.onStop = { [weak self] in self?.onStopScreen?($0) }
+        screensButton.isHidden = true
+        addSubview(screensButton)
         boxesButton.isHidden = true
         tasksButton.isHidden = true
         addSubview(boxesButton)
@@ -269,7 +294,7 @@ final class SidebarView: NSView, NSTextFieldDelegate {
         // What is running, each only while something is, on a row of their
         // own above, so they never crowd the buttons below.
         var x = inset
-        for (button, isShown) in [(boxesButton, !boxes.isEmpty), (tasksButton, !tasks.isEmpty)] {
+        for (button, isShown) in [(boxesButton, !boxes.isEmpty), (screensButton, !screens.isEmpty), (tasksButton, !tasks.isEmpty)] {
             button.isHidden = !isShown
             guard isShown else { continue }
             button.frame = NSRect(x: x, y: openProject.frame.minY - runningRow, width: button.width, height: size)
@@ -312,6 +337,21 @@ final class SidebarView: NSView, NSTextFieldDelegate {
 
     private var boxesClosed = Date.distantPast
     private var tasksClosed = Date.distantPast
+    private var screensClosed = Date.distantPast
+
+    func toggleScreens() {
+        if let screensPopover { return screensPopover.close() }
+        guard let host = superview, !screens.isEmpty, Date().timeIntervalSince(screensClosed) > 0.3 else { return }
+        let popover = Popover(screensList, size: screensList.wanted)
+        popover.onClose = { [weak self] in
+            self?.screensPopover = nil
+            self?.screensButton.isOpen = false
+            self?.screensClosed = Date()
+        }
+        screensPopover = popover
+        screensButton.isOpen = true
+        popover.show(in: host, beside: screensButton)
+    }
 
     func toggleBoxes() {
         if let boxesPopover { return boxesPopover.close() }

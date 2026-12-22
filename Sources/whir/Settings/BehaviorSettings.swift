@@ -12,6 +12,7 @@ struct BehaviorSettings: View {
     @State private var keepsRemote = Preferences.keepsRemote
     @State private var asksBeforeClosing = Preferences.asksBeforeClosing
     @State private var clipboard = Preferences.clipboardReading
+    @State private var blocksAds = Preferences.blocksAds
 
     private var canInstall: Bool { Updater.canInstall(updates.release) }
 
@@ -117,6 +118,13 @@ struct BehaviorSettings: View {
                     )
                 }
                 .onChange(of: clipboard) { _, value in Preferences.clipboardReading = value }
+                Toggle(isOn: $blocksAds) {
+                    SettingLabel(
+                        title: "Block ads in browser panes",
+                        detail: "Stops the big ad and tracking networks. The shield beside an address lets one pane through."
+                    )
+                }
+                .onChange(of: blocksAds) { _, value in Preferences.blocksAds = value }
             }
             if let version = updates.version {
                 Section("Updates") {

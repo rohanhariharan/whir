@@ -16,10 +16,17 @@ final class BrowserView: NSView, PaneContent {
     private let back = ChromeButton(symbol: "chevron.left", label: "Back (⌘[)")
     private let forward = ChromeButton(symbol: "chevron.right", label: "Forward (⌘])")
     private let reload = ChromeButton(symbol: "arrow.clockwise", label: "Reload (⌘R)")
+    private let shield = ChromeButton(symbol: "shield.fill", label: "Ads are blocked on this page")
     private let field = AddressField()
     private let problem = NSTextField(wrappingLabelWithString: "")
     private var observers: [NSKeyValueObservation] = []
     private var needle = ""
+
+    /// Whether this pane lets ads through, whatever the setting says.
+    private var allowsAds = false
+    var blocksAds: Bool { Preferences.blocksAds && !allowsAds }
+    /// The list going on, which the next page must not get ahead of.
+    private var listing: Task<Void, Never>?
 
     /// What `browser do` read ahead of a step it will wait for a change from.
     var before: String?
@@ -57,11 +64,12 @@ final class BrowserView: NSView, PaneContent {
         back.onClick = { [weak self] in self?.goBack(nil) }
         forward.onClick = { [weak self] in self?.goForward(nil) }
         reload.onClick = { [weak self] in self?.reload(nil) }
+        shield.onClick = { [weak self] in self.map { $0.block(ads: !$0.blocksAds) } }
         field.onFocus = { [weak self] in self?.onFocus?() }
         field.delegate = self
         problem.isHidden = true
         problem.alignment = .center
-        for view in [back, forward, reload, field, web, problem] as [NSView] { addSubview(view) }
+        for view in [back, forward, reload, field, shield, web, problem] as [NSView] { addSubview(view) }
 
         observers = [
             web.observe(\.url) { [weak self] _, _ in self?.refreshBar() },
@@ -70,6 +78,8 @@ final class BrowserView: NSView, PaneContent {
         ]
         refreshBar()
         paint()
+        applyAdBlocking()
+        NotificationCenter.default.addObserver(self, selector: #selector(adSettingChanged), name: Preferences.adBlockingChanged, object: nil)
         // Until there is a page, its white would stand out from the panel.
         web.isHidden = true
         if let url { load(url) }
@@ -88,6 +98,30 @@ final class BrowserView: NSView, PaneContent {
         return configuration
     }
 
+    // MARK: - Ads
+
+    /// Turn blocking on or off for this pane, and load the page again that way.
+    func block(ads: Bool) {
+        // Asking for blocking by hand means little with the setting off.
+        allowsAds = !ads
+        applyAdBlocking(reloading: true)
+    }
+
+    @objc private func adSettingChanged() { applyAdBlocking(reloading: true) }
+
+    private func applyAdBlocking(reloading: Bool = false) {
+        let blocking = blocksAds
+        shield.isHidden = !Preferences.blocksAds
+        shield.symbol = blocking ? "shield.fill" : "shield.slash"
+        shield.label = blocking ? "Ads are blocked on this page" : "Ads are allowed on this page"
+        needsLayout = true
+        let content = web.configuration.userContentController
+        listing = Task { @MainActor [weak self] in
+            await AdBlock.apply(blocking, to: content)
+            if reloading, self?.web.url != nil { self?.web.reload() }
+        }
+    }
+
     // MARK: - Going places
 
     func load(_ url: URL) {
@@ -95,6 +129,13 @@ final class BrowserView: NSView, PaneContent {
         requested = url
         if url.isFileURL {
             web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        } else if let listing {
+            // Once the list is on, or the first page would beat it.
+            self.listing = nil
+            Task { @MainActor [weak self] in
+                await listing.value
+                if self?.requested == url { self?.web.load(URLRequest(url: url)) }
+            }
         } else {
             web.load(URLRequest(url: url))
         }
@@ -215,7 +256,9 @@ final class BrowserView: NSView, PaneContent {
             button.frame = NSRect(x: x, y: y, width: size, height: size)
             x += size + 2
         }
-        field.frame = NSRect(x: x + 4, y: y, width: max(0, bounds.width - x - 14), height: size)
+        let after = shield.isHidden ? 0 : size + 4
+        field.frame = NSRect(x: x + 4, y: y, width: max(0, bounds.width - x - 14 - after), height: size)
+        shield.frame = NSRect(x: bounds.width - size - 8, y: y, width: size, height: size)
         web.frame = NSRect(x: 0, y: Self.barHeight, width: bounds.width, height: max(0, bounds.height - Self.barHeight))
         let width = min(420, bounds.width - 48)
         let height = problem.sizeThatFits(NSSize(width: width, height: 400)).height

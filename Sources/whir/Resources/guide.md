@@ -192,6 +192,22 @@ tell the person: they sign in once, in a pane on any box. `jet worktree remove`
 removes the worktree's box too. A box stops by itself when nothing has used it
 for a while, and starts again for its panes.
 
+## Using a computer with a screen
+
+A gbox is a whole Linux desktop in a pane. Read it and use it much as you would
+a page:
+
+```sh
+jet gbox                                  # the gboxes, and which are running
+jet gbox snapshot debian --interactive    # what can be pressed or typed in, with refs
+jet gbox do debian open Text Editor , type hello , press enter --snapshot
+jet gbox do debian click e4 , wait --text Saved
+```
+
+If it says the agent isn't running, `jet gbox setup debian` prints a line for
+the person to run once in the gbox's Terminal. A locked or logged-out desktop is
+theirs to open: don't type their password.
+
 ## Showing a document
 
 When you have written something for the person to read, such as a plan, a report
@@ -255,6 +271,10 @@ It stops at the first step that fails and says which. A step is `goto`, `back`,
 `forward`, `reload`, `click`, `hover`, `fill`, `select`, `type`, `press` or
 `wait`. Add `--snapshot` to see the page at the end, and name anything that only
 appears partway by a CSS selector, since it has no ref yet.
+
+Ads and trackers are blocked in browser panes, so pages are quicker and quieter
+to read. To see a page as a visitor without a blocker would, or if one breaks,
+`jet browser ads p3 off`.
 
 When you can't tell what a page will say next, wait for it to say something else:
 `jet browser do p3 click e4 , wait --change`. Inside `do` this counts from before

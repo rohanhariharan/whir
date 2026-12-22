@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(simd)
 import simd
+#endif
 
 /// One cell, as libghostty-vt describes it: a codepoint and resolved colours.
 /// `fg`/`bg` carry a zero alpha when the cell has no opinion, which lets the

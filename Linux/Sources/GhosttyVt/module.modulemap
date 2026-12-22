@@ -1,0 +1,4 @@
+module GhosttyVt {
+    header "shim.h"
+    export *
+}
