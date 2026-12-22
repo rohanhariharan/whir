@@ -244,6 +244,18 @@ anywhere a ref does. Add `--snapshot` to an action to see the result in one step
 
 With one browser open in your session you can leave its name out.
 
+When you know the next few moves, send them together. Each call costs you a turn,
+and `do` takes as many steps as you like, with a comma on its own between them:
+
+```sh
+jet browser do p3 fill e2 "lagman" , press enter , wait --text "PTS" , click "#next"
+```
+
+It stops at the first step that fails and says which. A step is `goto`, `back`,
+`forward`, `reload`, `click`, `hover`, `fill`, `select`, `type`, `press` or
+`wait`. Add `--snapshot` to see the page at the end, and name anything that only
+appears partway by a CSS selector, since it has no ref yet.
+
 ```sh
 jet browser wait p3 --text "Saved"      # or --element, --gone, --url
 jet browser console p3                  # messages and errors since this page loaded

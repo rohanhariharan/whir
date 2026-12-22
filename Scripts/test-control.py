@@ -8,6 +8,9 @@ own test pages, so nothing you have open is touched.
 """
 import base64, http.server, json, os, re, subprocess, sys, tempfile, threading, time
 
+# Run from a pane of Jet, these would point the tests at the window you are using.
+for name in [n for n in os.environ if n.startswith("JET_") or n in ("WHIR_PANE", "WHIR_SOCKET")]:
+    del os.environ[name]
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WHIR = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, ".build/debug/jet"))
 HOME = tempfile.mkdtemp(prefix="whir-test-", dir="/tmp")
@@ -110,7 +113,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     site = f"127.0.0.1:{server.server_port}"
 
-    env = {k: v for k, v in os.environ.items() if not k.startswith("WHIR_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("WHIR_", "JET_"))}
     # Boxes of its own, so none of yours is listed, started or removed.
     os.environ["WHIR_BOXES"] = os.path.join(HOME, "boxes")
     env["WHIR_BOXES"] = os.environ["WHIR_BOXES"]
@@ -981,6 +984,10 @@ def run(site):
     check("or yes", lambda: same(whir("browser", "text", page, "#log"), "asked true"))
     whir("browser", "click", page, "#late")
     check("wait for text on the page", lambda: whir("browser", "wait", page, "--text", "Saved", "--timeout", "5") and True)
+    check("several steps in one", lambda: has(whir("browser", "do", page, "fill", "#who", "Hopper, Grace", ",", "click", "#late", ",", "wait", "--text", "Saved"), "Shop"))
+    check("  each one done", lambda: same(whir("browser", "eval", page, "who.value"), "Hopper, Grace"))
+    check("  stops at the one that fails", lambda: has(whir("browser", "do", page, "click", "#off", ",", "fill", "#who", "no", status=1), "step 1 (click #off)", "disabled") and same(whir("browser", "eval", page, "who.value"), "Hopper, Grace"))
+    check("  and is read before it starts", lambda: has(whir("browser", "do", page, "fill", "#who", "no", ",", "dance", status=2), "step 2") and same(whir("browser", "eval", page, "who.value"), "Hopper, Grace"))
     check("covered", lambda: has(whir("browser", "click", page, "#under", status=1), "covered by div#veil"))
     check("disabled", lambda: has(whir("browser", "click", page, "#off", status=1), "disabled"))
     check("hidden", lambda: has(whir("browser", "click", page, "#ghost", status=1), "hidden"))

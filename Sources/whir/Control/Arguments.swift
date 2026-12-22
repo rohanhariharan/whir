@@ -71,6 +71,15 @@ struct Arguments {
         return words.removeFirst()
     }
 
+    /// The rest as commands one after another, with a comma on its own between
+    /// them.
+    mutating func steps() -> [[String]] {
+        let all = words + (tail.map { ["--"] + $0 } ?? [])
+        words = []
+        tail = nil
+        return all.split(separator: ",").map(Array.init)
+    }
+
     /// The rest as one piece of text. An option nobody asked for is a mistake
     /// here too; text that looks like one goes after `--`.
     mutating func text() throws -> String? {

@@ -262,6 +262,10 @@ enum Client {
       wait [--text words] [--element x] [--gone x] [--url part] [--timeout seconds]
       eval <javascript|-> [--timeout seconds]
       console [--clear]                 what this page printed, and its errors
+      do <step> , <step> ...            several in one go, stopping at the first that
+                                        fails. A step is goto, back, forward, reload,
+                                        click, hover, fill, select, type, press or wait,
+                                        with a comma on its own between them
 
     With an action:
       --snapshot    show the page afterwards

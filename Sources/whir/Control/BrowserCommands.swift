@@ -33,6 +33,26 @@ extension CommandRunner {
             try arguments.finish()
             return try await act { browser.reload(nil) }
 
+        case "do":
+            let steps = arguments.steps()
+            guard !steps.isEmpty else { throw CommandError("say what to do: click e4 , press enter , wait --text Saved", status: .usage) }
+            // All of them are read before the first is done, so a slip in the
+            // third doesn't leave the page halfway.
+            for (number, step) in steps.enumerated() where !Self.steps.contains(step.first ?? "") {
+                throw CommandError("step \(number + 1): '\(step.joined(separator: " "))' can't be a step; see `jet help browser`", status: .usage)
+            }
+            var asked: [String] = []
+            for (number, step) in steps.enumerated() {
+                var words = Arguments([step[0], id] + step.dropFirst() + (accept && step[0] != "wait" ? ["--accept"] : []))
+                do {
+                    let reply = try await self.browser(&words, call)
+                    asked += (reply.json as? [String: Any])?["dialogs"] as? [String] ?? []
+                } catch let error as CommandError {
+                    throw CommandError("step \(number + 1) (\(step.joined(separator: " "))): \(error.message)", status: error.status)
+                }
+            }
+            return try await report(id, browser, asked: asked, accepted: accept, snapshot: wantsSnapshot)
+
         case "snapshot":
             let interactive = arguments.flag("--interactive")
             try arguments.finish()
@@ -115,6 +135,10 @@ extension CommandRunner {
             throw CommandError("no browser command called '\(name)'; see `jet help browser`", status: .usage)
         }
     }
+
+    /// What `do` can string together: the commands that act or wait, and have
+    /// nothing of their own to print.
+    private static let steps: Set = ["goto", "back", "forward", "reload", "click", "hover", "fill", "select", "type", "press", "wait"]
 
     // MARK: - Which browser
 

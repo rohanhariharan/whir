@@ -55,8 +55,13 @@ def until(question, seconds=8):
         time.sleep(0.1)
 
 
+# Run from a pane of Jet, these would point the tests at the window you are using.
+for name in [n for n in os.environ if n.startswith("JET_") or n in ("WHIR_PANE", "WHIR_SOCKET")]:
+    del os.environ[name]
+
+
 def environment(**more):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("WHIR_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("WHIR_", "JET_"))}
     env.update(WHIR_SOCKET=SOCKET, WHIR_BACKGROUND="1", WHIR_KEEP="1", SHELL="/bin/zsh", ZDOTDIR=HOME, **more)
     # Agents' own records, kept apart from yours.
     env.update(CLAUDE_CONFIG_DIR=os.path.join(HOME, "claude"), XDG_DATA_HOME=os.path.join(HOME, "data"))
