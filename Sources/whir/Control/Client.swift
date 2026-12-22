@@ -260,6 +260,8 @@ enum Client {
       press <key>                       enter, tab, escape, down, cmd-a ...
       scroll up|down|top|bottom|<element>
       wait [--text words] [--element x] [--gone x] [--url part] [--timeout seconds]
+      wait --change [element]           until what it says changes; numbers alone don't
+                                        count unless you name the element
       eval <javascript|-> [--timeout seconds]
       console [--clear]                 what this page printed, and its errors
       do <step> , <step> ...            several in one go, stopping at the first that

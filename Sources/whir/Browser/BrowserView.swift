@@ -21,6 +21,9 @@ final class BrowserView: NSView, PaneContent {
     private var observers: [NSKeyValueObservation] = []
     private var needle = ""
 
+    /// What `browser do` read ahead of a step it will wait for a change from.
+    var before: String?
+
     /// What the page has printed, newest last. See BrowserView+Agent.
     var console: [ConsoleLine] = []
     /// Refs keep counting across pages, so one from the last page can't quietly

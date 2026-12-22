@@ -42,7 +42,13 @@ extension CommandRunner {
                 throw CommandError("step \(number + 1): '\(step.joined(separator: " "))' can't be a step; see `jet help browser`", status: .usage)
             }
             var asked: [String] = []
+            defer { browser.before = nil }
             for (number, step) in steps.enumerated() {
+                // A wait for a change counts from before the step ahead of it,
+                // which may well have changed the page by the time it returns.
+                if number + 1 < steps.count, let watched = Self.watched(by: steps[number + 1]) {
+                    browser.before = try? await reading(browser, watched)
+                }
                 var words = Arguments([step[0], id] + step.dropFirst() + (accept && step[0] != "wait" ? ["--accept"] : []))
                 do {
                     let reply = try await self.browser(&words, call)
@@ -113,8 +119,16 @@ extension CommandRunner {
             let element = try arguments.option("--element")
             let gone = try arguments.option("--gone")
             let address = try arguments.option("--url")
+            let change = arguments.flag("--change")
+            // What to watch: one element, or everything readable.
+            let watched = change ? arguments.next() ?? "" : ""
             try arguments.finish()
-            if text == nil, element == nil, gone == nil, address == nil {
+            var before = change ? browser.before : nil
+            browser.before = nil
+            if change, before == nil { before = try await reading(browser, watched) }
+            var latest: (text: String, since: Date)?
+            var changedAt: Date?
+            if text == nil, element == nil, gone == nil, address == nil, !change {
                 try await browser.waitForLoad(timeout: timeout)
             } else {
                 let _: Bool = try await poll(every: 0.15, timeout: timeout, call) {
@@ -125,6 +139,15 @@ extension CommandRunner {
                         if let text, (try await browser.call("text", "") as? String)?.contains(text) != true { return nil }
                         if let element, try await browser.call("has", element) as? Bool != true { return nil }
                         if let gone, try await browser.call("has", gone) as? Bool != false { return nil }
+                        if change {
+                            let now = try await reading(browser, watched)
+                            if now == before { return nil }
+                            // Then give the rest of it a moment to arrive, but not
+                            // for ever on a page that never stops.
+                            if changedAt == nil { changedAt = Date() }
+                            if latest?.text != now { latest = (now, Date()) }
+                            if Date().timeIntervalSince(latest!.since) < 0.3, Date().timeIntervalSince(changedAt!) < 2 { return nil }
+                        }
                     } catch let error as CommandError where error.status == .interrupted { return nil }
                     return true
                 }
@@ -139,6 +162,20 @@ extension CommandRunner {
     /// What `do` can string together: the commands that act or wait, and have
     /// nothing of their own to print.
     private static let steps: Set = ["goto", "back", "forward", "reload", "click", "hover", "fill", "select", "type", "press", "wait"]
+
+    /// What a step watches for a change in, if it waits for one.
+    private static func watched(by step: [String]) -> String? {
+        guard step.first == "wait", let at = step.firstIndex(of: "--change") else { return nil }
+        let next = step.indices.contains(at + 1) ? step[at + 1] : ""
+        return next.hasPrefix("--") ? "" : next
+    }
+
+    /// An element's text as it is. The whole page's with its numbers left out,
+    /// or a clock or a counter would be a change every second.
+    private func reading(_ browser: BrowserView, _ element: String) async throws -> String {
+        let text = try await browser.call("text", element) as? String ?? ""
+        return element.isEmpty ? text.filter { !$0.isNumber } : text
+    }
 
     // MARK: - Which browser
 

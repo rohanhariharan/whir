@@ -256,6 +256,12 @@ It stops at the first step that fails and says which. A step is `goto`, `back`,
 `wait`. Add `--snapshot` to see the page at the end, and name anything that only
 appears partway by a CSS selector, since it has no ref yet.
 
+When you can't tell what a page will say next, wait for it to say something else:
+`jet browser do p3 click e4 , wait --change`. Inside `do` this counts from before
+the step ahead of it, so a page that answers at once isn't missed. Numbers ticking
+over don't count, so a clock won't end the wait; name an element to watch just
+that one, numbers and all: `wait --change "#score"`.
+
 ```sh
 jet browser wait p3 --text "Saved"      # or --element, --gone, --url
 jet browser console p3                  # messages and errors since this page loaded
